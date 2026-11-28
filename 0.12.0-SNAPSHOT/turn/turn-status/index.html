@@ -1011,31 +1011,40 @@ An idle session tells why its last turn ended:</p>
 <tr>
 <th>Stop reason</th>
 <th>Meaning</th>
+<th>Written by</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>END_TURN</code></td>
 <td>The turn ran to its end.</td>
+<td><code>end</code></td>
 </tr>
 <tr>
 <td><code>ERROR</code></td>
 <td>The turn failed.</td>
-</tr>
-<tr>
-<td><code>INTERRUPTED</code></td>
-<td>Someone called <code>interrupt</code>. A <code>TURN.INTERRUPT</code> event sits right before it.</td>
+<td><code>end</code></td>
 </tr>
 <tr>
 <td><code>CANCELLED</code></td>
 <td>The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no <code>TURN.INTERRUPT</code> event.</td>
+<td><code>end</code></td>
+</tr>
+<tr>
+<td><code>INTERRUPTED</code></td>
+<td>Someone called <code>interrupt</code>. A <code>TURN.INTERRUPT</code> event sits right before it.</td>
+<td><code>interrupt</code></td>
 </tr>
 <tr>
 <td><code>REQUIRES_ACTION</code></td>
-<td>The turn is parked on a question and waits for an answer.</td>
+<td>The turn is parked on a question and waits for an answer. A <code>TURN.QUESTION</code> event sits right before it.</td>
+<td><code>park</code></td>
 </tr>
 </tbody>
 </table>
+<p><code>end</code> refuses <code>INTERRUPTED</code> and <code>REQUIRES_ACTION</code> with an <code>IllegalArgumentException</code>.
+Each of the two promises an event that only its own method writes.
+A session that is parked without a question could neither start nor resume.</p>
 <h2 id="what-each-method-does-in-each-state">What each method does in each state<a class="headerlink" href="#what-each-method-does-in-each-state" title="Permanent link">&para;</a></h2>
 <p>For the methods of the turn service, a session is in one of three states:</p>
 <ul>
