@@ -53,14 +53,30 @@ import org.springframework.util.StringUtils;
  * it, not by its run id: {@link #end} and {@link #park} take that status. A run id may
  * repeat, a run may hold successive turns of a session, so only the status tells one turn
  * from a later one under the same run id.
+ * <p>
+ * A harness that records its own work in the log, the last messages of a turn or a
+ * checkpoint to resume from, hands {@link #start}, {@link #end}, {@link #park} and
+ * {@link #resume} a {@link TurnEventContributor}. Its events are written in the same
+ * append as the status events, so a crash never leaves the status without the work it
+ * goes with, or the work without its status. <pre>{@code
+ * turns.end(sessionId, turn, StopReason.END_TURN,
+ *         (current, next) -> List.of(lastReply, checkpoint));
+ * }</pre>
  *
  * @author Christian Tzolov
  * @since 0.11.0
  * @see TurnStatus
+ * @see TurnEventContributor
  */
 public final class TurnService {
 
 	private static final int ATTEMPTS = 5;
+
+	/**
+	 * The prefix of the types only the service writes, those of {@link TurnEventTypes}
+	 * and the ones it may gain: a contributor must not return them.
+	 */
+	private static final String TURN_EVENT_TYPE_PREFIX = "TURN.";
 
 	private final SessionService sessionService;
 
@@ -122,7 +138,38 @@ public final class TurnService {
 	 * @throws IllegalArgumentException if the session does not exist
 	 */
 	public TurnStatus start(String sessionId, @Nullable String runId) {
+		return start(sessionId, runId, TurnEventContributor.none());
+	}
+
+	/**
+	 * Starts a turn on the session and appends the contributor's events with it. Works as
+	 * {@link #start(String, String)}; the status event and the contributed events land in
+	 * one append, the status event first.
+	 * <p>
+	 * The contributor sees the status the turn starts from, so a harness decides inside
+	 * the write what the turn is, new work or the continuation of a turn that failed, and
+	 * records it: <pre>{@code
+	 * TurnStatus turn = turns.start(sessionId, runId, (current, next) -> {
+	 *     // next carries the effective run id, also when the caller passed none
+	 *     boolean continues = current.stopReason() == StopReason.ERROR
+	 *             && Objects.equals(current.runId(), next.runId());
+	 *     return List.of(attemptEvent(sessionId, next.eventId(), continues));
+	 * });
+	 * }</pre>
+	 * @param sessionId the session
+	 * @param runId the harness's run; {@code null} or blank for a fresh one
+	 * @param contributor contributes the events to append with the status event
+	 * @return the new status, {@code RUNNING} under the effective run id
+	 * @throws TurnInProgressException if a turn runs on the session
+	 * @throws TurnParkedException if the session is parked on a question
+	 * @throws IllegalStateException if the write kept losing to other appends
+	 * @throws IllegalArgumentException if the session does not exist, or a contributed
+	 * event is one of the turn's own types or belongs to another session
+	 * @since 0.12.0
+	 */
+	public TurnStatus start(String sessionId, @Nullable String runId, TurnEventContributor contributor) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
+		Assert.notNull(contributor, "contributor must not be null");
 		String requestRunId = StringUtils.hasText(runId) ? runId : UUID.randomUUID().toString();
 		return writeStatus(sessionId, (version, current) -> {
 			String runningRunId = current.runningRunId();
@@ -134,23 +181,26 @@ public final class TurnService {
 				throw new TurnParkedException(sessionId);
 			}
 			SessionEvent running = SessionStatusEvents.running(sessionId, requestRunId);
-			return this.sessionService.appendEvents(sessionId, List.of(running), version) ? TurnStatus.from(running)
-					: null;
+			TurnStatus next = TurnStatus.from(running);
+			List<SessionEvent> events = opening(sessionId, contributor, current, next, running);
+			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
 		}, () -> "A turn could not be started on session '" + sessionId + "': the log kept changing");
 	}
 
 	/**
-	 * Ends the turn with the given reason and returns the status after the call.
+	 * Ends the turn with the given reason and returns the new status.
 	 * <p>
 	 * Only the holder of the turn can end it. When the turn no longer runs, nothing is
-	 * written and the status as it stands is returned: another writer ended the turn
-	 * first, an {@link #interrupt} for example, and that end stands. This holds also when
-	 * a later turn runs under the same run id: a late end never ends a later turn. A
-	 * harness therefore calls this method unconditionally when its turn is over and reads
-	 * the result to learn whether its own end was recorded: <pre>{@code
-	 * TurnStatus ended = turns.end(sessionId, turn, StopReason.END_TURN);
-	 * if (ended.stopReason() != StopReason.END_TURN) {
-	 *     // another writer ended the turn first; ended says how it stands now
+	 * written and {@link TurnNoLongerRunsException} is thrown: another writer ended the
+	 * turn first, an {@link #interrupt} for example, and that end stands. This holds also
+	 * when a later turn runs under the same run id: a late end never ends a later turn. A
+	 * harness calls this method when its turn is over, and catches the exception to learn
+	 * that the turn was ended from outside: <pre>{@code
+	 * try {
+	 *     turns.end(sessionId, turn, StopReason.END_TURN);
+	 * }
+	 * catch (TurnNoLongerRunsException ex) {
+	 *     // another writer ended the turn first; ex.getStatus() says how it stands now
 	 * }
 	 * }</pre>
 	 * @param sessionId the session
@@ -160,8 +210,10 @@ public final class TurnService {
 	 * {@link StopReason#CANCELLED} when the client stopped listening. Not
 	 * {@link StopReason#REQUIRES_ACTION} or {@link StopReason#INTERRUPTED}: those are
 	 * written by {@link #park} and {@link #interrupt}, with the event that goes with them
-	 * @return the status after the call: {@code IDLE} with this reason when this call
-	 * ended the turn, otherwise the status another writer left
+	 * @return the new status: {@code IDLE} with this reason
+	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
+	 * nothing. It is an {@link IllegalStateException} that a retry cannot cure, so catch
+	 * it before that type
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
 	 * still runs, so the harness retries the call or leaves the turn to an
 	 * {@link #interrupt}
@@ -169,9 +221,45 @@ public final class TurnService {
 	 * {@link #interrupt} writes, whether the turn still runs or not; nothing is written
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason) {
+		return end(sessionId, turn, stopReason, TurnEventContributor.none());
+	}
+
+	/**
+	 * Ends the turn and appends the contributor's events with its end. Works as
+	 * {@link #end(String, TurnStatus, StopReason)}; the contributed events and the status
+	 * event land in one append, the status event last. A harness writes the last messages
+	 * of the turn and the result of its run this way, so the turn never ends without
+	 * them, and they are never in the log of a turn that still runs.
+	 * <p>
+	 * When the turn no longer runs, the contributor is not called and
+	 * {@link TurnNoLongerRunsException} is thrown, as without a contributor: the work of
+	 * a turn that another writer ended is not recorded, and the caller learns of it.
+	 * <pre>{@code
+	 * try {
+	 *     turns.end(sessionId, turn, StopReason.END_TURN, (current, next) -> List.of(lastReply, checkpoint));
+	 * }
+	 * catch (TurnNoLongerRunsException ex) {
+	 *     // the turn was ended from outside: lastReply and checkpoint are not in the log
+	 * }
+	 * }</pre>
+	 * @param sessionId the session
+	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param stopReason why the turn ends
+	 * @param contributor contributes the events to append before the status event
+	 * @return the new status: {@code IDLE} with this reason
+	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
+	 * nothing
+	 * @throws IllegalStateException if the write kept losing to other appends
+	 * @throws IllegalArgumentException if the stop reason is one that {@link #park} or
+	 * {@link #interrupt} writes, or if a contributed event is one of the turn's own types
+	 * or belongs to another session
+	 * @since 0.12.0
+	 */
+	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason, TurnEventContributor contributor) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
 		String runId = runIdOf(turn);
 		Assert.notNull(stopReason, "stopReason must not be null");
+		Assert.notNull(contributor, "contributor must not be null");
 		// Each of these reasons promises an event that only its own method writes
 		Assert.isTrue(stopReason != StopReason.REQUIRES_ACTION,
 				"A turn does not end with REQUIRES_ACTION: park it instead, which records the question it waits on. "
@@ -180,10 +268,12 @@ public final class TurnService {
 				"A turn does not end with INTERRUPTED: interrupt it instead, which records the request");
 		return writeStatus(sessionId, (version, current) -> {
 			if (!current.stillRuns(turn)) {
-				return current;
+				throw new TurnNoLongerRunsException(sessionId, turn, current);
 			}
 			SessionEvent idle = SessionStatusEvents.idle(sessionId, runId, stopReason);
-			return this.sessionService.appendEvents(sessionId, List.of(idle), version) ? TurnStatus.from(idle) : null;
+			TurnStatus next = TurnStatus.from(idle);
+			List<SessionEvent> events = closing(sessionId, contributor, current, next, idle);
+			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
 		}, () -> "The turn of session '" + sessionId + "' under run '" + runId
 				+ "' could not be ended: the log kept changing");
 	}
@@ -199,8 +289,8 @@ public final class TurnService {
 	 * status moves to {@code IDLE} at once, so the next {@link #start} on the session
 	 * succeeds. This is also how a session is freed whose harness died during a turn. The
 	 * harness that runs the turn does not stop by itself, though: it learns of the
-	 * interrupt when it reads the status inside its loop, and its own {@link #end} is
-	 * then a no-op, because the interrupt stands.
+	 * interrupt when it reads the status inside its loop, or when its own {@link #end}
+	 * throws {@link TurnNoLongerRunsException}, because the interrupt stands.
 	 * <p>
 	 * A parked session has no turn to stop. The request is recorded and the pause stays
 	 * as it is: the question remains open, and the session resumes with an answer, not
@@ -244,28 +334,56 @@ public final class TurnService {
 	 * {@link #resume} starts the turn again.
 	 * <p>
 	 * Keyed by the turn, like {@link #end}: when the turn no longer runs, nothing is
-	 * written and the status as it stands is returned, and {@link TurnStatus#isParked()}
-	 * tells whether the question was recorded.
+	 * written and {@link TurnNoLongerRunsException} is thrown, so the caller learns that
+	 * the question was not recorded.
 	 * @param sessionId the session
 	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
 	 * @param question what the turn waits on
-	 * @return the status after the call: parked when this call parked the turn, otherwise
-	 * the status another writer left
+	 * @return the new status: parked
+	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
+	 * nothing. It is an {@link IllegalStateException} that a retry cannot cure, so catch
+	 * it before that type
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
 	 * still runs
 	 */
 	public TurnStatus park(String sessionId, TurnStatus turn, Question question) {
+		return park(sessionId, turn, question, TurnEventContributor.none());
+	}
+
+	/**
+	 * Parks the turn on a question and appends the contributor's events with it. Works as
+	 * {@link #park(String, TurnStatus, Question)}; the contributed events, the question
+	 * event and the status event land in one append, in that order. A harness writes the
+	 * state it resumes from this way, so a question is never in the log without it.
+	 * <p>
+	 * When the turn no longer runs, the contributor is not called and
+	 * {@link TurnNoLongerRunsException} is thrown, as without a contributor.
+	 * @param sessionId the session
+	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param question what the turn waits on
+	 * @param contributor contributes the events to append before the question event
+	 * @return the new status: parked
+	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
+	 * nothing
+	 * @throws IllegalStateException if the write kept losing to other appends
+	 * @throws IllegalArgumentException if a contributed event is one of the turn's own
+	 * types or belongs to another session
+	 * @since 0.12.0
+	 */
+	public TurnStatus park(String sessionId, TurnStatus turn, Question question, TurnEventContributor contributor) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
 		String runId = runIdOf(turn);
 		Assert.notNull(question, "question must not be null");
+		Assert.notNull(contributor, "contributor must not be null");
 		return writeStatus(sessionId, (version, current) -> {
 			if (!current.stillRuns(turn)) {
-				return current;
+				throw new TurnNoLongerRunsException(sessionId, turn, current);
 			}
 			SessionEvent asked = QuestionEvents.ask(sessionId, question);
 			SessionEvent idle = SessionStatusEvents.idle(sessionId, runId, StopReason.REQUIRES_ACTION);
-			return this.sessionService.appendEvents(sessionId, List.of(asked, idle), version) ? TurnStatus.from(idle)
-					: null;
+			TurnStatus next = TurnStatus.from(idle);
+			List<SessionEvent> events = closing(sessionId, contributor, current, next, asked, idle);
+			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
 		}, () -> "The turn of session '" + sessionId + "' under run '" + runId
 				+ "' could not be parked: the log kept changing");
 	}
@@ -328,7 +446,43 @@ public final class TurnService {
 	 */
 	public TurnStatus resume(String sessionId, @Nullable String runId, @Nullable String questionEventId,
 			@Nullable Object answer) {
+		return resume(sessionId, runId, questionEventId, answer, TurnEventContributor.none());
+	}
+
+	/**
+	 * Resumes a parked session and appends the contributor's events with it. Works as
+	 * {@link #resume(String, String, String, Object)}; the answer event, the status event
+	 * and the contributed events land in one append, in that order.
+	 * <p>
+	 * The contributor is called only when the session is parked on the question, and an
+	 * exception it throws refuses the resume before anything is written. A harness
+	 * enforces rules of its own this way, that only the run that parked may resume for
+	 * example.
+	 * @param sessionId the session
+	 * @param runId the run the resumed turn runs under; {@code null} for a fresh one
+	 * @param questionEventId the event id of the question the answer is for; {@code null}
+	 * for whatever question is pending
+	 * @param answer the answer, stored as JSON; {@code null} for an acknowledgement
+	 * @param contributor contributes the events to append after the status event
+	 * @return the status after the call: {@code RUNNING} under the effective run id
+	 * @throws TurnInProgressException if a turn runs on the session
+	 * @throws IllegalStateException if the session is not parked, has no open question,
+	 * or its open question is not the given one, or if the write kept losing to other
+	 * appends
+	 * @throws IllegalArgumentException if a contributed event is one of the turn's own
+	 * types or belongs to another session, or if the answer is a contributor, which
+	 * belongs in the last argument
+	 * @since 0.12.0
+	 */
+	public TurnStatus resume(String sessionId, @Nullable String runId, @Nullable String questionEventId,
+			@Nullable Object answer, TurnEventContributor contributor) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
+		Assert.notNull(contributor, "contributor must not be null");
+		// The shorter forms end in the answer, an Object, so they accept a contributor
+		// held in a variable without complaint
+		Assert.isTrue(!(answer instanceof TurnEventContributor),
+				"answer is a TurnEventContributor: only resume(sessionId, runId, questionEventId, answer, "
+						+ "contributor) takes one, with a null questionEventId for whatever question is pending");
 		String requestRunId = StringUtils.hasText(runId) ? runId : UUID.randomUUID().toString();
 		return writeStatus(sessionId, (version, current) -> {
 			String runningRunId = current.runningRunId();
@@ -350,8 +504,9 @@ public final class TurnService {
 			}
 			SessionEvent answered = QuestionEvents.answer(sessionId, pending.getId(), answer);
 			SessionEvent running = SessionStatusEvents.running(sessionId, requestRunId);
-			return this.sessionService.appendEvents(sessionId, List.of(answered, running), version)
-					? TurnStatus.from(running) : null;
+			TurnStatus next = TurnStatus.from(running);
+			List<SessionEvent> events = opening(sessionId, contributor, current, next, answered, running);
+			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
 		}, () -> "Session '" + sessionId + "' could not be resumed: the log kept changing");
 	}
 
@@ -366,6 +521,49 @@ public final class TurnService {
 		Assert.isTrue(turn.isRunning() && turn.eventId() != null && runId != null,
 				"turn must be the RUNNING status that start or resume returned");
 		return runId;
+	}
+
+	/**
+	 * The events of a transition that starts a turn: the service's own first, then the
+	 * contributed ones.
+	 */
+	private static List<SessionEvent> opening(String sessionId, TurnEventContributor contributor, TurnStatus current,
+			TurnStatus next, SessionEvent... own) {
+		List<SessionEvent> events = new ArrayList<>(List.of(own));
+		events.addAll(contributed(sessionId, contributor, current, next));
+		return events;
+	}
+
+	/**
+	 * The events of a transition that ends a turn: the contributed ones first, then the
+	 * service's own, so the status event is the last event of the turn.
+	 */
+	private static List<SessionEvent> closing(String sessionId, TurnEventContributor contributor, TurnStatus current,
+			TurnStatus next, SessionEvent... own) {
+		List<SessionEvent> events = new ArrayList<>(contributed(sessionId, contributor, current, next));
+		events.addAll(List.of(own));
+		return events;
+	}
+
+	/**
+	 * Calls the contributor for one attempt and checks what it returns, before anything
+	 * is written.
+	 * @throws IllegalArgumentException if an event is one of the turn's own types or
+	 * belongs to another session
+	 */
+	private static List<SessionEvent> contributed(String sessionId, TurnEventContributor contributor,
+			TurnStatus current, TurnStatus next) {
+		List<SessionEvent> events = contributor.contribute(current, next);
+		Assert.notNull(events, "the contributor must not return null");
+		for (SessionEvent event : events) {
+			Assert.notNull(event, "the contributor must not return a null event");
+			Assert.isTrue(sessionId.equals(event.getSessionId()), () -> "Contributed event '" + event.getId()
+					+ "' belongs to session '" + event.getSessionId() + "', not to session '" + sessionId + "'");
+			Assert.isTrue(!event.getType().name().startsWith(TURN_EVENT_TYPE_PREFIX),
+					() -> "Contributed event '" + event.getId() + "' is a " + event.getType().name()
+							+ " event: only the turn service writes " + TURN_EVENT_TYPE_PREFIX + "* events");
+		}
+		return events;
 	}
 
 	/**

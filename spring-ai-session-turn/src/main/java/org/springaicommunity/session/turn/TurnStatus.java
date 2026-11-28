@@ -16,6 +16,7 @@
 
 package org.springaicommunity.session.turn;
 
+import java.io.Serializable;
 import java.time.Instant;
 
 import org.jspecify.annotations.Nullable;
@@ -30,6 +31,9 @@ import org.springframework.util.Assert;
  * that has none. {@link TurnService#status} returns it; {@link TurnService#start},
  * {@link TurnService#end}, {@link TurnService#interrupt}, {@link TurnService#park} and
  * {@link TurnService#resume} change it.
+ * <p>
+ * It is serializable, so that an exception that carries a status, like
+ * {@link TurnNoLongerRunsException}, is too.
  *
  * @param status whether a turn runs
  * @param runId the run id of the turn that runs, or of the last one that ended;
@@ -43,7 +47,7 @@ import org.springframework.util.Assert;
  * @since 0.11.0
  */
 public record TurnStatus(SessionStatus status, @Nullable String runId, @Nullable StopReason stopReason,
-		@Nullable Instant since, @Nullable String eventId) {
+		@Nullable Instant since, @Nullable String eventId) implements Serializable {
 
 	private static final TurnStatus NO_TURN = new TurnStatus(SessionStatus.IDLE, null, null, null, null);
 

@@ -16,6 +16,11 @@
 
 package org.springaicommunity.session.turn;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,6 +65,9 @@ class TurnServiceTests {
 	private final SessionService service = DefaultSessionService.builder().sessionRepository(this.repository).build();
 
 	private final TurnService turns = new TurnService(this.service);
+
+	/** An event type of a harness, as a contributor returns it. */
+	private static final EventType CHECKPOINT = EventType.of("HARNESS.CHECKPOINT");
 
 	private String sessionId;
 
@@ -142,32 +150,39 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void endByAnotherRunIdIsANoOp() {
+	void endByAnotherRunIdIsRefusedAndWritesNothing() {
 		TurnStatus running = this.turns.start(this.sessionId, "run-1");
 
-		TurnStatus status = this.turns.end(this.sessionId, turn(this.sessionId, "run-2"), StopReason.END_TURN);
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, turn(this.sessionId, "run-2"), StopReason.END_TURN))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(running));
 
-		assertThat(status).isEqualTo(running);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(running);
 		assertThat(this.service.getEvents(this.sessionId)).hasSize(1);
 		assertThat(this.repository.casWrites).hasValue(1);
 	}
 
 	@Test
-	void endAfterAnInterruptIsANoOp() {
-		this.turns.start(this.sessionId, "run-1");
+	void endAfterAnInterruptIsRefusedAndTheInterruptStands() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
 
-		TurnStatus status = this.turns.end(this.sessionId, turn(this.sessionId, "run-1"), StopReason.END_TURN);
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, turn, StopReason.END_TURN))
+			.satisfies(ex -> {
+				assertThat(ex.getTurn()).isEqualTo(turn);
+				assertThat(ex.getStatus()).isEqualTo(interrupted);
+			});
 
-		assertThat(status).isEqualTo(interrupted);
-		assertThat(status.stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.INTERRUPTED);
 		assertThat(this.service.getEvents(this.sessionId)).hasSize(3);
 	}
 
 	@Test
-	void endOnAnIdleSessionIsANoOp() {
-		assertThat(this.turns.end(this.sessionId, turn(this.sessionId, "run-1"), StopReason.ERROR))
-			.isEqualTo(TurnStatus.idle());
+	void endOnAnIdleSessionIsRefusedAndWritesNothing() {
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, turn(this.sessionId, "run-1"), StopReason.ERROR))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(TurnStatus.idle()));
 		assertThat(this.service.getEvents(this.sessionId)).isEmpty();
 	}
 
@@ -328,9 +343,11 @@ class TurnServiceTests {
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
 		// The interrupted turn's harness ends its turn late
-		TurnStatus afterLateEnd = this.turns.end(this.sessionId, first, StopReason.END_TURN);
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, first, StopReason.END_TURN))
+			.withMessageContaining("RUNNING under run 'run-1'")
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(second));
 
-		assertThat(afterLateEnd).isEqualTo(second);
 		assertThat(this.turns.status(this.sessionId).stillRuns(second)).isTrue();
 		assertThat(this.turns.status(this.sessionId).stillRuns(first)).isFalse();
 		assertThat(this.turns.end(this.sessionId, second, StopReason.END_TURN).stopReason())
@@ -343,9 +360,10 @@ class TurnServiceTests {
 		this.turns.interrupt(this.sessionId, "stop");
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
-		TurnStatus afterLatePark = this.turns.park(this.sessionId, first, new Question("approval", "Ship it?"));
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, first, new Question("approval", "Ship it?")))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(second));
 
-		assertThat(afterLatePark).isEqualTo(second);
 		assertThat(this.turns.pendingQuestion(this.sessionId)).isNull();
 		assertThat(this.turns.status(this.sessionId).stillRuns(second)).isTrue();
 	}
@@ -375,11 +393,256 @@ class TurnServiceTests {
 			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.INTERRUPTED))
 			.withMessageContaining("interrupt");
 
+		// The same with a contributor, which is not called
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.REQUIRES_ACTION, (current, next) -> {
+				throw new AssertionError("the contributor must not be called");
+			}));
+
 		// Nothing was written: the turn still runs and ends as usual
 		assertThat(this.repository.casWrites).hasValue(1);
 		assertThat(this.turns.status(this.sessionId)).isEqualTo(started);
 		assertThat(this.turns.end(this.sessionId, started, StopReason.CANCELLED).stopReason())
 			.isEqualTo(StopReason.CANCELLED);
+	}
+
+	@Test
+	void startAppendsTheContributedEventsAfterItsStatusInOneAppend() {
+		List<TurnStatus> seen = new ArrayList<>();
+
+		TurnStatus started = this.turns.start(this.sessionId, "run-1", (current, next) -> {
+			seen.add(current);
+			seen.add(next);
+			return List.of(checkpoint(next.eventId()), message("u1"));
+		});
+
+		assertThat(this.repository.casWrites).hasValue(1);
+		// The contributor saw the status the turn starts from and the one being written
+		assertThat(seen).containsExactly(TurnStatus.idle(), started);
+		List<SessionEvent> log = this.service.getEvents(this.sessionId);
+		assertThat(log).extracting(SessionEvent::getType)
+			.containsExactly(TurnEventTypes.STATUS, CHECKPOINT, EventType.MESSAGE);
+		assertThat(log.get(0).getId()).isEqualTo(started.eventId());
+		// The contributed event names its turn by the id of the status event
+		assertThat(log.get(1).getPayload()).containsEntry("turn", started.eventId());
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(started);
+	}
+
+	@Test
+	void endAppendsTheContributedEventsBeforeItsStatusInOneAppend() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		this.service.appendMessage(this.sessionId, new UserMessage("u1"));
+		int writes = this.repository.casWrites.get();
+		List<TurnStatus> seen = new ArrayList<>();
+
+		TurnStatus ended = this.turns.end(this.sessionId, turn, StopReason.END_TURN, (current, next) -> {
+			seen.add(current);
+			seen.add(next);
+			return List.of(message("a1"), checkpoint(turn.eventId()));
+		});
+
+		assertThat(this.repository.casWrites).hasValue(writes + 1);
+		assertThat(seen).containsExactly(turn, ended);
+		assertThat(ended.stopReason()).isEqualTo(StopReason.END_TURN);
+		// Everything the turn wrote sits between its two status events
+		List<SessionEvent> log = this.service.getEvents(this.sessionId);
+		assertThat(log).extracting(SessionEvent::getType)
+			.containsExactly(TurnEventTypes.STATUS, EventType.MESSAGE, EventType.MESSAGE, CHECKPOINT,
+					TurnEventTypes.STATUS);
+		assertThat(log.get(4).getId()).isEqualTo(ended.eventId());
+		assertThat(this.service.getActiveMessages(this.sessionId)).extracting(Message::getText)
+			.containsExactly("u1", "a1");
+	}
+
+	@Test
+	void contributorIsCalledAgainWithTheFreshStatusAfterARefusedAppend() {
+		List<TurnStatus> startedFrom = new ArrayList<>();
+		List<@Nullable String> turnIds = new ArrayList<>();
+
+		TurnStatus started = this.turns.start(this.sessionId, "run-1", (current, next) -> {
+			if (startedFrom.isEmpty()) {
+				// Another turn runs and fails after this attempt read the log
+				this.store.appendEvent(SessionStatusEvents.running(this.sessionId, "other"));
+				this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "other", StopReason.ERROR));
+			}
+			startedFrom.add(current);
+			turnIds.add(next.eventId());
+			return List.of(checkpoint(next.eventId()));
+		});
+
+		assertThat(this.repository.casWrites).hasValue(2);
+		assertThat(startedFrom).hasSize(2);
+		assertThat(startedFrom.get(0)).isEqualTo(TurnStatus.idle());
+		assertThat(startedFrom.get(1).runId()).isEqualTo("other");
+		assertThat(startedFrom.get(1).stopReason()).isEqualTo(StopReason.ERROR);
+		// Each attempt writes a status event of its own; only the last one is in the log
+		assertThat(turnIds.get(0)).isNotEqualTo(started.eventId());
+		assertThat(turnIds.get(1)).isEqualTo(started.eventId());
+		assertThat(this.service.getEvents(this.sessionId, EventFilter.builder().eventTypes(Set.of(CHECKPOINT)).build()))
+			.singleElement()
+			.satisfies(event -> assertThat(event.getPayload()).containsEntry("turn", started.eventId()));
+	}
+
+	@Test
+	void contributorThatThrowsRefusesTheTransitionAndWritesNothing() {
+		assertThatIllegalStateException()
+			.isThrownBy(() -> this.turns.start(this.sessionId, "run-1", (current, next) -> {
+				throw new IllegalStateException("not this run");
+			}))
+			.withMessage("not this run");
+
+		assertThat(this.repository.casWrites).hasValue(0);
+		assertThat(this.service.getEvents(this.sessionId)).isEmpty();
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(TurnStatus.idle());
+	}
+
+	@Test
+	void contributorIsNotCalledWhenTheTransitionWritesNothing() {
+		AtomicInteger calls = new AtomicInteger();
+		TurnEventContributor counting = (current, next) -> {
+			calls.incrementAndGet();
+			return List.of(message("late"));
+		};
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+
+		// A turn runs: another start is refused
+		assertThatExceptionOfType(TurnInProgressException.class)
+			.isThrownBy(() -> this.turns.start(this.sessionId, "run-2", counting));
+		// The turn was interrupted: its own end and park write nothing, and say so
+		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, turn, StopReason.END_TURN, counting))
+			.satisfies(ex -> {
+				assertThat(ex.getSessionId()).isEqualTo(this.sessionId);
+				assertThat(ex.getTurn()).isEqualTo(turn);
+				assertThat(ex.getStatus()).isEqualTo(interrupted);
+			})
+			.withMessageContaining("run-1")
+			.withMessageContaining("IDLE with INTERRUPTED");
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, turn, new Question("approval", "Ship it?"), counting));
+		// The session is not parked: a resume is refused
+		assertThatIllegalStateException()
+			.isThrownBy(() -> this.turns.resume(this.sessionId, "run-1", null, "yes", counting));
+
+		assertThat(calls).hasValue(0);
+		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
+	}
+
+	@Test
+	void lateEndIsNotTakenForTheEndOfALaterTurn() {
+		TurnStatus first = this.turns.start(this.sessionId, "run-1");
+		this.turns.interrupt(this.sessionId, "stop");
+		// Another harness runs a turn of its own to the same end
+		TurnStatus second = this.turns.start(this.sessionId, "run-2");
+		TurnStatus secondEnded = this.turns.end(this.sessionId, second, StopReason.END_TURN);
+
+		// The session is IDLE with END_TURN, as the late caller wants it, but through
+		// another turn: the caller is told, with or without events of its own
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, first, StopReason.END_TURN))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(secondEnded));
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, first, StopReason.END_TURN,
+					(current, next) -> List.of(message("a1"), checkpoint(first.eventId()))))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(secondEnded));
+
+		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(secondEnded);
+	}
+
+	@Test
+	void lateEndWithAContributorNeverEndsALaterTurnUnderTheSameRunId() {
+		TurnStatus first = this.turns.start(this.sessionId, "run-1");
+		this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus second = this.turns.start(this.sessionId, "run-1");
+
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.end(this.sessionId, first, StopReason.END_TURN,
+					(current, next) -> List.of(message("a1"))))
+			.withMessageContaining("RUNNING under run 'run-1'")
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(second));
+
+		assertThat(this.turns.status(this.sessionId).stillRuns(second)).isTrue();
+		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
+	}
+
+	@Test
+	void turnNoLongerRunsExceptionIsSerializableWithItsStatuses() throws Exception {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		TurnNoLongerRunsException thrown = new TurnNoLongerRunsException(this.sessionId, turn, interrupted);
+
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+			out.writeObject(thrown);
+		}
+		TurnNoLongerRunsException read;
+		try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+			read = (TurnNoLongerRunsException) in.readObject();
+		}
+
+		assertThat(read).hasMessage(thrown.getMessage());
+		assertThat(read.getSessionId()).isEqualTo(this.sessionId);
+		assertThat(read.getTurn()).isEqualTo(turn);
+		assertThat(read.getStatus()).isEqualTo(interrupted);
+	}
+
+	@Test
+	void contributedEventsMustNotBeTheTurnsOwn() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.start(this.sessionId, "run-1",
+					(current, next) -> List.of(SessionStatusEvents.running(this.sessionId, "other"))))
+			.withMessageContaining("TURN.STATUS");
+		// The whole TURN. namespace is the service's, also a type it does not have yet
+		assertThatIllegalArgumentException().isThrownBy(() -> this.turns.start(this.sessionId, "run-1",
+				(current,
+						next) -> List.of(SessionEvent.builder()
+							.sessionId(this.sessionId)
+							.type(EventType.of("TURN.CHECKPOINT"))
+							.payload("step", "1")
+							.build())))
+			.withMessageContaining("TURN.CHECKPOINT");
+
+		assertThat(this.repository.casWrites).hasValue(0);
+		assertThat(this.service.getEvents(this.sessionId)).isEmpty();
+	}
+
+	@Test
+	void contributedEventsMustBelongToTheSession() {
+		String other = this.service.create(CreateSessionRequest.builder().build()).id();
+
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.start(this.sessionId, "run-1",
+					(current, next) -> List
+						.of(SessionEvent.builder().sessionId(other).message(new UserMessage("u1")).build())))
+			.withMessageContaining(other);
+
+		assertThat(this.service.getEvents(this.sessionId)).isEmpty();
+		assertThat(this.service.getEvents(other)).isEmpty();
+	}
+
+	@Test
+	void aContributorOfNoEventsLeavesTheTransitionAsItIs() {
+		TurnStatus started = this.turns.start(this.sessionId, "run-1", TurnEventContributor.none());
+		this.turns.end(this.sessionId, started, StopReason.END_TURN, (current, next) -> List.of());
+
+		assertThat(this.service.getEvents(this.sessionId)).extracting(SessionEvent::getType)
+			.containsExactly(TurnEventTypes.STATUS, TurnEventTypes.STATUS);
+		assertThat(this.repository.casWrites).hasValue(2);
+	}
+
+	private SessionEvent message(String text) {
+		return SessionEvent.builder().sessionId(this.sessionId).message(new AssistantMessage(text)).build();
+	}
+
+	/** A harness's own event that names the turn it belongs to. */
+	private SessionEvent checkpoint(@Nullable String turnEventId) {
+		return SessionEvent.builder()
+			.sessionId(this.sessionId)
+			.type(CHECKPOINT)
+			.payload("turn", String.valueOf(turnEventId))
+			.build();
 	}
 
 	/** The turn that started last under the run id, whether it still runs or not. */

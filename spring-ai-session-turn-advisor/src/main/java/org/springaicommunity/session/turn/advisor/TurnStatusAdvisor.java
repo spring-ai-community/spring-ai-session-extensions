@@ -31,6 +31,7 @@ import org.slf4j.LoggerFactory;
 import org.springaicommunity.session.turn.StopReason;
 import org.springaicommunity.session.turn.ToolConfirmationQuestion;
 import org.springaicommunity.session.turn.TurnInProgressException;
+import org.springaicommunity.session.turn.TurnNoLongerRunsException;
 import org.springaicommunity.session.turn.TurnParkedException;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
@@ -307,6 +308,11 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 					awaiting);
 			this.turns.park(sessionId, turn, question.toQuestion());
 		}
+		catch (TurnNoLongerRunsException ex) {
+			// An interrupt ended the turn first: it stays as the interrupt left it
+			logger.debug("The turn of session [{}] under run [{}] was not parked: {}", sessionId, turn.runId(),
+					ex.getMessage());
+		}
 		catch (RuntimeException ex) {
 			end(sessionId, turn, StopReason.ERROR);
 			throw ex;
@@ -320,6 +326,11 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	private void end(String sessionId, TurnStatus turn, StopReason stopReason) {
 		try {
 			this.turns.end(sessionId, turn, stopReason);
+		}
+		catch (TurnNoLongerRunsException ex) {
+			// Expected after an interrupt, which stands
+			logger.debug("The turn of session [{}] under run [{}] was not ended with {}: {}", sessionId, turn.runId(),
+					stopReason, ex.getMessage());
 		}
 		catch (RuntimeException ex) {
 			logger.warn("Could not end the turn of session [{}] under run [{}] with {}: {}", sessionId, turn.runId(),

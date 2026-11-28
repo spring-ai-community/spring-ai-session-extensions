@@ -42,8 +42,16 @@ try {
     // run the turn: call the model, run tools, append messages
     turns.end(sessionId, turn, StopReason.END_TURN);
 }
+catch (TurnNoLongerRunsException ex) {
+    // another writer ended the turn first, an interrupt for example: nothing is left to end
+}
 catch (RuntimeException ex) {
-    turns.end(sessionId, turn, StopReason.ERROR);
+    try {
+        turns.end(sessionId, turn, StopReason.ERROR);
+    }
+    catch (TurnNoLongerRunsException ended) {
+        // as above
+    }
     throw ex;
 }
 ```
@@ -51,6 +59,9 @@ catch (RuntimeException ex) {
 `busy` and `ask` stand for what your application does.
 A refused start writes nothing and owns no turn.
 That is why it stays outside the second `try`: there is no turn to end.
+
+`end` ends only the turn the caller holds.
+When that turn no longer runs, because an interrupt ended it for example, `end` writes nothing and throws `TurnNoLongerRunsException`, which carries the status as it stands.
 
 From anywhere else, a UI or another instance:
 
@@ -118,12 +129,14 @@ stateDiagram-v2
 | Method | Idle | Running | Parked |
 |---|---|---|---|
 | `start` | Starts a turn. | Throws `TurnInProgressException`. | Throws `TurnParkedException`. |
-| `end` | Writes nothing. | Ends the turn, when it is the caller's. | Writes nothing. |
-| `park` | Writes nothing. | Parks the turn, when it is the caller's. | Writes nothing. |
+| `end` | Throws `TurnNoLongerRunsException`. | Ends the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
+| `park` | Throws `TurnNoLongerRunsException`. | Parks the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
 | `interrupt` | Records the request. | Records the request and ends the turn with `INTERRUPTED`. | Records the request. The question stays open. |
 | `resume` | Throws `IllegalStateException`. | Throws `TurnInProgressException`. | Records the answer and runs the turn again. |
 
 `status` and `pendingQuestion` only read.
+
+`end` and `park` write only for the turn the caller holds. In every other case they write nothing and throw `TurnNoLongerRunsException`, which carries the status as it stands.
 
 Two rules of the parked state are easy to miss:
 
@@ -183,9 +196,75 @@ flowchart TD
 
 `end`, `interrupt`, `park` and `resume` follow the same loop with their own decision:
 
-- **`end`** writes only while the caller's turn runs. Otherwise it writes nothing and returns the status as it stands. So a harness ends only its own turn: a late `end` never ends a later turn, and an interrupt that landed first stands.
+- **`end`** writes only while the caller's turn runs. Otherwise it writes nothing and throws `TurnNoLongerRunsException`. So a harness ends only its own turn: a late `end` never ends a later turn, and an interrupt that landed first stands.
 - **`interrupt`** writes the `TURN.INTERRUPT` event and, when a turn runs, the `TURN.STATUS` event that ends it, in one append.
 - **`park`** and **`resume`** are described below.
+
+## Events of your own in a transition
+
+A harness often has events of its own that belong to a transition: the last messages of a turn, the result of a run, a checkpoint to resume from.
+Written in a second append, they can be lost in a crash while the status is already in the log, or the other way round.
+
+`start`, `end`, `park` and `resume` therefore take a `TurnEventContributor`.
+The service calls it inside its write and appends what it returns together with its own events, in one version-checked append:
+
+```java
+turns.end(sessionId, turn, StopReason.END_TURN,
+        (current, next) -> List.of(lastReply, checkpoint));
+```
+
+Either the turn ended and its last reply and checkpoint are in the log, or nothing was written.
+
+The contributor gets two statuses:
+
+- **`current`** is the status as read in this attempt: what a turn starts from, or the running turn that ends.
+- **`next`** is the status about to be written. Its `eventId()` is the id of the status event. For a turn that starts, that id identifies the turn, so the contributed events can name the turn they belong to.
+
+A harness can decide inside the write what a starting turn is:
+
+```java
+TurnStatus turn = turns.start(sessionId, runId, (current, next) -> {
+    // next carries the effective run id, also when the caller passed none
+    boolean continues = current.stopReason() == StopReason.ERROR
+            && Objects.equals(current.runId(), next.runId());
+    return List.of(attemptEvent(sessionId, next.eventId(), continues));
+});
+```
+
+`attemptEvent` stands for an event of your own type.
+The decision cannot be written against a log that has moved on: an append that lands after the version read makes the store refuse the write, and the service reads again and calls the contributor again.
+
+The rules:
+
+- **It is called once per attempt.** A refused append is repeated after a fresh read, with the fresh status. The contributor must have no side effects.
+- **It is not called when nothing is written.** A refused `start` or `resume` throws before it. `end` and `park` write nothing when the turn no longer runs, and then throw `TurnNoLongerRunsException`: the work of a turn that another writer ended is not recorded, and the harness must learn of it.
+- **It can refuse.** An exception from the contributor leaves the log as it was and reaches the caller. Use it for rules of your own, "only the run that parked may resume" for example.
+- **The order is fixed.** When a turn starts or resumes, the status event comes first and the contributed events follow. When it ends or parks, the contributed events come first and the status event is last. Everything a turn wrote sits between the status event that started it and the one that ended it.
+- **Any type but the turn's own.** Message events and events of your own types, all of the same session. A `TURN.*` event is refused with an `IllegalArgumentException`.
+
+A turn that no longer runs is refused in the same way with and without a contributor.
+Returning the status as it stands would not be enough to tell: a later turn may have ended with the same stop reason, and the caller would take that end for its own and believe its events were recorded.
+
+```java
+try {
+    turns.end(sessionId, turn, StopReason.END_TURN, (current, next) -> List.of(lastReply, checkpoint));
+}
+catch (TurnNoLongerRunsException ex) {
+    // the turn was ended from outside: lastReply and checkpoint are not in the log
+    // ex.getStatus() says how the session stands now
+}
+```
+
+`TurnNoLongerRunsException` is an `IllegalStateException`, like the exception for a write that kept losing to other appends. A retry helps for that one and not for this one, so catch it first.
+It also speaks for one call only. When an earlier call failed without a known outcome, a store timeout for example, and did end the turn, the call after it throws this exception although the events are in the log. Look for them by id before recording the work again.
+
+`interrupt` takes no contributor. It is called from outside the harness, which has nothing of its own to write there.
+
+The contributed events are written as one append with the service's events, so the limits of the store apply to all of them together, the record size of the Kafka store for example.
+An event the store refuses fails the transition and leaves the turn as it was: an id that is already in the log, a system message the service does not allow, or a batch that is too large.
+A harness that cannot write the last events of a turn ends it without them, with `StopReason.ERROR`.
+
+`resume` takes the contributor only in its longest form, after the answer: `resume(sessionId, runId, questionEventId, answer, contributor)`.
 
 ## The types
 
@@ -202,6 +281,10 @@ classDiagram
         +pendingQuestion(sessionId) SessionEvent
         +resume(sessionId, runId, answer) TurnStatus
         +resume(sessionId, runId, questionEventId, answer) TurnStatus
+    }
+    class TurnEventContributor {
+        <<interface>>
+        +contribute(current, next) List
     }
     class TurnStatus {
         <<record>>
@@ -252,13 +335,14 @@ classDiagram
     TurnService --> SessionService : reads and writes through
     TurnService ..> TurnStatus : returns
     TurnService ..> Question : parks on
+    TurnService ..> TurnEventContributor : calls inside a write
     TurnStatus --> SessionStatus
     TurnStatus --> StopReason
     Answer ..> Question : answers
     ToolConfirmationQuestion ..> Question : converts to
 ```
 
-`SessionService` is Spring AI's interface. `TurnEventTypes` holds the four event types, and `SessionStatusEvents` and `QuestionEvents` build and read the events. The diagram leaves those helpers out.
+`SessionService` is Spring AI's interface. `start`, `end`, `park` and `resume` each have a second form that takes a `TurnEventContributor` as its last argument; the diagram shows the short forms. `TurnEventTypes` holds the four event types, and `SessionStatusEvents` and `QuestionEvents` build and read the events. The diagram leaves those helpers out.
 
 ## A turn that waits for a person
 
@@ -304,5 +388,5 @@ sequenceDiagram
 - **No guard on the log.** An append never needs a running turn. A harness that does not call `start` still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service.
 - **No lease.** A turn whose harness died stays `RUNNING` until someone calls `interrupt`, which ends it. A later version can add a lease that lets the next start take over a turn that ran too long.
 - **One answer per question.** The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.
-- **No stop by itself.** An interrupt changes the status. The harness that runs the turn learns of it only when it reads the status, between two model calls for example. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#interrupting-a-running-call) does this check for you.
+- **No stop by itself.** An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or at the latest when its own `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#interrupting-a-running-call) does this check for you.
 - **No transaction around it.** Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.

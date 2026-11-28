@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import org.springaicommunity.session.turn.Question;
 import org.springaicommunity.session.turn.StopReason;
 import org.springaicommunity.session.turn.ToolConfirmationQuestion;
+import org.springaicommunity.session.turn.TurnNoLongerRunsException;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
 
@@ -249,6 +250,11 @@ final class ToolConfirmationResume {
 	private void endOnFailure(String sessionId, TurnStatus turn) {
 		try {
 			this.turns.end(sessionId, turn, StopReason.ERROR);
+		}
+		catch (TurnNoLongerRunsException ex) {
+			// Expected after an interrupt, which stands
+			logger.debug("The resumed turn of session [{}] under run [{}] was not ended with {}: {}", sessionId,
+					turn.runId(), StopReason.ERROR, ex.getMessage());
 		}
 		catch (RuntimeException ex) {
 			logger.warn("Could not end the resumed turn of session [{}] under run [{}] with {}: {}", sessionId,

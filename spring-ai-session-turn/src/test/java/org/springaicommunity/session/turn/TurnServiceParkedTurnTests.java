@@ -19,6 +19,7 @@ package org.springaicommunity.session.turn;
 import java.util.List;
 import java.util.Set;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,9 @@ class TurnServiceParkedTurnTests {
 			Map.of("toolCalls", List.of(Map.of("key", "c1", "name", "bookFlight", "awaitingDecision", true))));
 
 	private static final List<Map<String, Object>> DECISIONS = List.of(Map.of("key", "c1", "allowed", true));
+
+	/** An event type of a harness, as a contributor returns it. */
+	private static final EventType HARNESS_STATE = EventType.of("HARNESS.STATE");
 
 	private final InMemorySessionRepository store = InMemorySessionRepository.builder().build();
 
@@ -107,28 +111,31 @@ class TurnServiceParkedTurnTests {
 	}
 
 	@Test
-	void parkWritesNothingWhenTheTurnDoesNotRunUnderTheRunId() {
+	void parkIsRefusedAndWritesNothingWhenTheTurnDoesNotRunUnderTheRunId() {
 		// No turn at all
-		TurnStatus idle = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
-		assertThat(idle).isEqualTo(TurnStatus.idle());
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(TurnStatus.idle()));
 		assertThat(this.service.getEvents(this.sessionId)).isEmpty();
 		// A turn under another run
 		this.turns.start(this.sessionId, "other");
-		TurnStatus running = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
-		assertThat(running.isRunning("other")).isTrue();
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION))
+			.satisfies(ex -> assertThat(ex.getStatus().isRunning("other")).isTrue());
 		assertThat(questionEvents()).isEmpty();
 		assertThat(this.turns.pendingQuestion(this.sessionId)).isNull();
 	}
 
 	@Test
-	void parkAfterAnInterruptLeavesTheInterruptStanding() {
-		this.turns.start(this.sessionId, "run-1");
+	void parkAfterAnInterruptIsRefusedAndTheInterruptStands() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		this.turns.interrupt(this.sessionId, "user pressed stop");
 
-		TurnStatus status = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, turn, QUESTION))
+			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
 
-		assertThat(status.stopReason()).isEqualTo(StopReason.INTERRUPTED);
-		assertThat(status.isParked()).isFalse();
+		assertThat(this.turns.status(this.sessionId).isParked()).isFalse();
 		assertThat(questionEvents()).isEmpty();
 	}
 
@@ -297,6 +304,110 @@ class TurnServiceParkedTurnTests {
 		// The question is still answered after the compaction, and the status still reads
 		assertThat(this.turns.pendingQuestion(this.sessionId)).isNull();
 		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.END_TURN);
+	}
+
+	@Test
+	void parkAppendsTheContributedEventsBeforeTheQuestionInOneAppend() {
+		runningTurnWithAPausedReply();
+		TurnStatus turn = turn(this.sessionId, "run-1");
+		int writes = this.repository.casWrites.get();
+
+		TurnStatus parked = this.turns.park(this.sessionId, turn, QUESTION,
+				(current, next) -> List.of(harnessState("resumeAfter", "tools")));
+
+		assertThat(parked.isParked()).isTrue();
+		assertThat(this.repository.casWrites).hasValue(writes + 1);
+		// The state to resume from, the question, and the status that parks the turn
+		List<SessionEvent> log = this.service.getEvents(this.sessionId);
+		assertThat(log.subList(log.size() - 3, log.size())).extracting(SessionEvent::getType)
+			.containsExactly(HARNESS_STATE, TurnEventTypes.QUESTION, TurnEventTypes.STATUS);
+		assertThat(this.turns.pendingQuestion(this.sessionId)).isEqualTo(log.get(log.size() - 2));
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(parked);
+	}
+
+	@Test
+	void parkWithAContributorThrowsWhenTheTurnNoLongerRuns() {
+		runningTurnWithAPausedReply();
+		TurnStatus turn = turn(this.sessionId, "run-1");
+		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.park(this.sessionId, turn, QUESTION,
+					(current, next) -> List.of(harnessState("resumeAfter", "tools"))))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(interrupted));
+
+		// Neither the question nor the state to resume from was written
+		assertThat(questionEvents()).isEmpty();
+		assertThat(events(HARNESS_STATE)).isEmpty();
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(interrupted);
+	}
+
+	@Test
+	void resumeAppendsTheContributedEventsAfterItsStatusInOneAppend() {
+		runningTurnWithAPausedReply();
+		TurnStatus parked = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
+		int writes = this.repository.casWrites.get();
+
+		TurnStatus resumed = this.turns.resume(this.sessionId, "run-1", null, DECISIONS, (current, next) -> {
+			assertThat(current).isEqualTo(parked);
+			return List.of(harnessState("turn", String.valueOf(next.eventId())));
+		});
+
+		assertThat(resumed.isRunning("run-1")).isTrue();
+		assertThat(this.repository.casWrites).hasValue(writes + 1);
+		List<SessionEvent> log = this.service.getEvents(this.sessionId);
+		assertThat(log.subList(log.size() - 3, log.size())).extracting(SessionEvent::getType)
+			.containsExactly(TurnEventTypes.ANSWER, TurnEventTypes.STATUS, HARNESS_STATE);
+		assertThat(log.get(log.size() - 2).getId()).isEqualTo(resumed.eventId());
+		assertThat(log.get(log.size() - 1).getPayload()).containsEntry("turn", resumed.eventId());
+		assertThat(this.turns.pendingQuestion(this.sessionId)).isNull();
+	}
+
+	@Test
+	void resumeThatTheContributorRefusesLeavesTheQuestionOpen() {
+		runningTurnWithAPausedReply();
+		TurnStatus parked = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
+		int writes = this.repository.casWrites.get();
+
+		// A rule of the harness, checked inside the write: only the run that parked
+		// resumes
+		TurnEventContributor sameRunOnly = (current, next) -> {
+			if (!Objects.equals(current.runId(), next.runId())) {
+				throw new IllegalStateException("only run '" + current.runId() + "' may resume");
+			}
+			return List.of();
+		};
+
+		assertThatIllegalStateException()
+			.isThrownBy(() -> this.turns.resume(this.sessionId, "run-2", null, DECISIONS, sameRunOnly))
+			.withMessageContaining("run-1");
+		assertThat(this.repository.casWrites).hasValue(writes);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(parked);
+		assertThat(this.turns.pendingQuestion(this.sessionId)).isNotNull();
+		assertThat(answerEvents()).isEmpty();
+
+		assertThat(this.turns.resume(this.sessionId, "run-1", null, DECISIONS, sameRunOnly).isRunning("run-1"))
+			.isTrue();
+	}
+
+	private SessionEvent harnessState(String key, String value) {
+		return SessionEvent.builder().sessionId(this.sessionId).type(HARNESS_STATE).payload(key, value).build();
+	}
+
+	@Test
+	void resumeRefusesAContributorGivenAsTheAnswer() {
+		runningTurnWithAPausedReply();
+		TurnStatus parked = this.turns.park(this.sessionId, turn(this.sessionId, "run-1"), QUESTION);
+		TurnEventContributor contributor = (current, next) -> List.of();
+
+		// The forms without a contributor end in the answer, so this compiles
+		assertThatIllegalArgumentException().isThrownBy(() -> this.turns.resume(this.sessionId, "run-1", contributor))
+			.withMessageContaining("resume(sessionId, runId, questionEventId, answer, contributor)");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.resume(this.sessionId, "run-1", null, contributor));
+
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(parked);
+		assertThat(answerEvents()).isEmpty();
 	}
 
 	/**

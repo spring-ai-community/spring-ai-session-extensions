@@ -97,9 +97,10 @@ abstract class AbstractTurnServiceContractTests {
 		this.turns.start(id, "run-2");
 		append(id, new UserMessage("u2"));
 		assertThat(this.turns.interrupt(id, "user pressed stop").stopReason()).isEqualTo(StopReason.INTERRUPTED);
-		// The interrupted run's own end is a no-op: the interrupt stands
-		assertThat(this.turns.end(id, turn(id, "run-2"), StopReason.END_TURN).stopReason())
-			.isEqualTo(StopReason.INTERRUPTED);
+		// The interrupted run's own end is refused: the interrupt stands
+		assertThatThrownBy(() -> this.turns.end(id, turn(id, "run-2"), StopReason.END_TURN)).isInstanceOfSatisfying(
+				TurnNoLongerRunsException.class,
+				ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
 		assertThat(this.turns.status(id).runId()).isEqualTo("run-2");
 		assertThat(this.repository.findEvents(id, ofType(TurnEventTypes.INTERRUPT))).singleElement()
 			.satisfies(event -> assertThat(SessionStatusEvents.reason(event)).isEqualTo("user pressed stop"));
@@ -150,6 +151,35 @@ abstract class AbstractTurnServiceContractTests {
 	}
 
 	@Test
+	void transitionsCarryAHarnesssOwnEventsThroughTheStore() {
+		String id = newSession();
+		EventType checkpoint = EventType.of("HARNESS.CHECKPOINT");
+
+		TurnStatus started = this.turns.start(id, "run-1",
+				(current, next) -> List.of(message(id, new UserMessage("u1"))));
+		TurnStatus parked = this.turns.park(id, started, new Question("approval", "Ship it?"),
+				(current, next) -> List.of(message(id, new AssistantMessage("a1")), own(id, checkpoint, "1")));
+		assertThat(parked.isParked()).isTrue();
+		TurnStatus resumed = this.turns.resume(id, "run-1", null, "yes",
+				(current, next) -> List.of(own(id, checkpoint, "2")));
+		TurnStatus ended = this.turns.end(id, resumed, StopReason.END_TURN,
+				(current, next) -> List.of(message(id, new AssistantMessage("a2")), own(id, checkpoint, "3")));
+		assertThat(ended.stopReason()).isEqualTo(StopReason.END_TURN);
+		// Not the whole status: a store may keep the timestamp with less precision
+		assertThat(this.turns.status(id).eventId()).isEqualTo(ended.eventId());
+
+		// Each transition and the events contributed to it, in the order they were given
+		assertThat(labels(this.repository.findEvents(id, EventFilter.all()))).containsExactly("RUNNING", "u1", "a1",
+				"HARNESS.CHECKPOINT", "TURN.QUESTION", "IDLE", "TURN.ANSWER", "RUNNING", "HARNESS.CHECKPOINT", "a2",
+				"HARNESS.CHECKPOINT", "IDLE");
+		assertThat(this.sessionService.getActiveMessages(id)).extracting(message -> message.getText())
+			.containsExactly("u1", "a1", "a2");
+		assertThat(this.repository.findEvents(id, ofType(checkpoint)))
+			.extracting(event -> event.getPayload().get("step"))
+			.containsExactly("1", "2", "3");
+	}
+
+	@Test
 	void concurrentStartsOnOneSessionLeaveExactlyOneTurn() throws Exception {
 		String id = newSession();
 		int threads = 8;
@@ -194,6 +224,15 @@ abstract class AbstractTurnServiceContractTests {
 		for (Message message : messages) {
 			this.sessionService.appendMessage(sessionId, message);
 		}
+	}
+
+	private static SessionEvent message(String sessionId, Message message) {
+		return SessionEvent.builder().sessionId(sessionId).message(message).build();
+	}
+
+	/** A harness's own event, of a type the turn service does not know. */
+	private static SessionEvent own(String sessionId, EventType type, String step) {
+		return SessionEvent.builder().sessionId(sessionId).type(type).payload("step", step).build();
 	}
 
 	private static EventFilter ofType(EventType type) {
