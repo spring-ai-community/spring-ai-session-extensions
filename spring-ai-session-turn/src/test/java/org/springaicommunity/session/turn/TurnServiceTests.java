@@ -362,6 +362,26 @@ class TurnServiceTests {
 			.isInstanceOf(IllegalArgumentException.class);
 	}
 
+	@Test
+	void endRefusesTheReasonsThatParkAndInterruptWrite() {
+		TurnStatus started = this.turns.start(this.sessionId, "run-1");
+
+		// Parked without a question, the session could neither start nor resume
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.REQUIRES_ACTION))
+			.withMessageContaining("park");
+		// Interrupted without a request, the log would not say who asked
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.INTERRUPTED))
+			.withMessageContaining("interrupt");
+
+		// Nothing was written: the turn still runs and ends as usual
+		assertThat(this.repository.casWrites).hasValue(1);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(started);
+		assertThat(this.turns.end(this.sessionId, started, StopReason.CANCELLED).stopReason())
+			.isEqualTo(StopReason.CANCELLED);
+	}
+
 	/** The turn that started last under the run id, whether it still runs or not. */
 	private TurnStatus turn(String sessionId, String runId) {
 		List<SessionEvent> events = this.service.getEvents(sessionId,

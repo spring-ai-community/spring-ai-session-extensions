@@ -35,15 +35,17 @@ public enum StopReason {
 	 * The turn parked on a question and waits for an answer from outside: a person's
 	 * decision on a tool call, for example. The {@link TurnEventTypes#QUESTION} event
 	 * sits right before the {@code STATUS} event that records this reason and says what
-	 * the turn waits on. Written by {@link TurnService#park}; {@link TurnService#resume}
-	 * starts the turn again with the answer.
+	 * the turn waits on. Written by {@link TurnService#park} only, so
+	 * {@link TurnService#end} refuses it; {@link TurnService#resume} starts the turn
+	 * again with the answer.
 	 */
 	REQUIRES_ACTION,
 
 	/**
 	 * An {@link TurnService#interrupt interrupt} ended the turn before it ran to its end.
 	 * The {@link TurnEventTypes#INTERRUPT} event that asked for the stop sits right
-	 * before the {@code STATUS} event that records this reason.
+	 * before the {@code STATUS} event that records this reason. Written by
+	 * {@link TurnService#interrupt} only, so {@link TurnService#end} refuses it.
 	 */
 	INTERRUPTED,
 

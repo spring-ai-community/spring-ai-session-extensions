@@ -85,13 +85,17 @@ There is no status column and no second store: the log is the only source.
 A session is `RUNNING` while a turn runs, and `IDLE` otherwise.
 An idle session tells why its last turn ended:
 
-| Stop reason | Meaning |
-|---|---|
-| `END_TURN` | The turn ran to its end. |
-| `ERROR` | The turn failed. |
-| `INTERRUPTED` | Someone called `interrupt`. A `TURN.INTERRUPT` event sits right before it. |
-| `CANCELLED` | The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no `TURN.INTERRUPT` event. |
-| `REQUIRES_ACTION` | The turn is parked on a question and waits for an answer. |
+| Stop reason | Meaning | Written by |
+|---|---|---|
+| `END_TURN` | The turn ran to its end. | `end` |
+| `ERROR` | The turn failed. | `end` |
+| `CANCELLED` | The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no `TURN.INTERRUPT` event. | `end` |
+| `INTERRUPTED` | Someone called `interrupt`. A `TURN.INTERRUPT` event sits right before it. | `interrupt` |
+| `REQUIRES_ACTION` | The turn is parked on a question and waits for an answer. A `TURN.QUESTION` event sits right before it. | `park` |
+
+`end` refuses `INTERRUPTED` and `REQUIRES_ACTION` with an `IllegalArgumentException`.
+Each of the two promises an event that only its own method writes.
+A session that is parked without a question could neither start nor resume.
 
 ## What each method does in each state
 

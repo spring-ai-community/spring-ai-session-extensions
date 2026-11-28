@@ -156,17 +156,28 @@ public final class TurnService {
 	 * @param sessionId the session
 	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
 	 * @param stopReason why the turn ends: {@link StopReason#END_TURN} when the model
-	 * answered, {@link StopReason#ERROR} when the call failed
+	 * answered, {@link StopReason#ERROR} when the call failed,
+	 * {@link StopReason#CANCELLED} when the client stopped listening. Not
+	 * {@link StopReason#REQUIRES_ACTION} or {@link StopReason#INTERRUPTED}: those are
+	 * written by {@link #park} and {@link #interrupt}, with the event that goes with them
 	 * @return the status after the call: {@code IDLE} with this reason when this call
 	 * ended the turn, otherwise the status another writer left
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
 	 * still runs, so the harness retries the call or leaves the turn to an
 	 * {@link #interrupt}
+	 * @throws IllegalArgumentException if the stop reason is one that {@link #park} or
+	 * {@link #interrupt} writes, whether the turn still runs or not; nothing is written
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
 		String runId = runIdOf(turn);
 		Assert.notNull(stopReason, "stopReason must not be null");
+		// Each of these reasons promises an event that only its own method writes
+		Assert.isTrue(stopReason != StopReason.REQUIRES_ACTION,
+				"A turn does not end with REQUIRES_ACTION: park it instead, which records the question it waits on. "
+						+ "Without the question the session could neither start nor resume");
+		Assert.isTrue(stopReason != StopReason.INTERRUPTED,
+				"A turn does not end with INTERRUPTED: interrupt it instead, which records the request");
 		return writeStatus(sessionId, (version, current) -> {
 			if (!current.stillRuns(turn)) {
 				return current;
