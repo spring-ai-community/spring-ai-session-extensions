@@ -72,6 +72,8 @@ turns.interrupt(sessionId, "user pressed stop");  // ends the running turn
 
 `TurnService` keeps no state. It reads and writes through the `SessionService`, so you can create one per call or keep one.
 
+For a harness that writes its work to the log step by step, with a pause for a person and a retry after the harness died, see [a harness that writes its own steps](#a-harness-that-writes-its-own-steps).
+
 ## What the log holds
 
 Every change is an event in the session's log.
@@ -505,6 +507,178 @@ sequenceDiagram
     T->>S: appendEvents [TURN.ANSWER,<br/>TURN.STATUS RUNNING]
     Note over U,S: the harness runs the allowed tools<br/>and the turn goes on
 ```
+
+## A harness that writes its own steps
+
+The sections above describe one method each.
+This section shows them together, for a harness that does its work in steps and writes each step to the log itself.
+The [`ChatClient` binding](chat-client.md) works differently: there the advisors write the messages.
+
+A step is what the harness writes in one append:
+
+- **The messages of the step.** A reply of the model and the results of its tool calls, as ordinary message events.
+- **An event of the harness's own type.** A checkpoint that says where the run stands, for example. After a pause or a restart the harness goes on from its newest checkpoint.
+
+A checkpoint is an event like any other, with a type and a payload of your choice:
+
+```java
+static final EventType CHECKPOINT = EventType.of("HARNESS.CHECKPOINT");
+
+SessionEvent checkpoint = SessionEvent.builder()
+    .sessionId(sessionId)
+    .type(CHECKPOINT)
+    .payload("runId", runId)
+    .payload("step", "2")
+    .build();
+```
+
+### Which call for which moment
+
+| The moment | The call | What lands in one append |
+|---|---|---|
+| The run starts | `start` with a contributor | The status `RUNNING`, then the user's message |
+| A step is done | `append` | The messages of the step and its checkpoint |
+| The run needs a person | `park` with a contributor | The last step, then the question and the status `IDLE` with `REQUIRES_ACTION` |
+| The answer arrives | `resume` with a contributor | The answer and the status `RUNNING`, then the person's reply as a message |
+| The run is done | `end` with a contributor | The last step, then the status `IDLE` with `END_TURN` |
+| The run fails | `end` with `ERROR` | The status `IDLE` with `ERROR` |
+| The harness died and the run is retried | `restart` | The status `IDLE` with `SUPERSEDED`, then the status `RUNNING` |
+
+The rule behind the table: what must not be separated goes into one call.
+A crash then never leaves a status without the step it belongs to, or a step without its status.
+
+### The code
+
+The harness has three ways in.
+Each one gets a turn and hands it to the same loop:
+
+```java
+// A new run
+void run(String sessionId, String runId, SessionEvent userMessage) {
+    TurnStatus turn = turns.start(sessionId, runId, (current, next) -> List.of(userMessage));
+    work(sessionId, turn, firstStep());
+}
+
+// The person answered. The run id is the one the run parked under
+void answer(String sessionId, String runId, String answer) {
+    SessionEvent question = turns.pendingQuestion(sessionId);
+    if (question == null) {
+        return;                                              // no question is open
+    }
+    SessionEvent reply = SessionEvent.builder().sessionId(sessionId).message(new UserMessage(answer)).build();
+    TurnStatus turn = turns.resume(sessionId, runId, question.getId(), answer,
+            (current, next) -> List.of(reply));
+    work(sessionId, turn, stepAfter(newestCheckpoint(sessionId, runId)));
+}
+
+// The harness died during the run, and the run is retried
+void retry(String sessionId, String runId) {
+    TurnStatus turn = turns.restart(sessionId, runId);
+    work(sessionId, turn, stepAfter(newestCheckpoint(sessionId, runId)));
+}
+```
+
+`answer` records the person's reply twice, and each record has its own reader.
+The `TURN.ANSWER` event closes the question.
+The message puts the reply into the conversation, where the model reads it in the next step.
+
+A refused `start`, `resume` or `restart` throws, as the [state table](#what-each-method-does-in-each-state) says.
+
+The loop runs the steps and picks the call for each:
+
+```java
+void work(String sessionId, TurnStatus turn, Step step) {
+    try {
+        while (true) {
+            Outcome outcome = step.run();                    // call the model, run the tools
+            List<SessionEvent> events = outcome.events();    // the messages and the checkpoint
+            if (outcome.needsAPerson()) {
+                turns.park(sessionId, turn, outcome.question(), (current, next) -> events);
+                return;
+            }
+            if (outcome.isLast()) {
+                turns.end(sessionId, turn, StopReason.END_TURN, (current, next) -> events);
+                return;
+            }
+            turns.append(sessionId, turn, events);
+            step = outcome.nextStep();
+        }
+    }
+    catch (TurnNoLongerRunsException ex) {
+        // the turn was ended from outside, or a restart replaced it: stop here.
+        // The step that was refused is not in the log
+    }
+    catch (RuntimeException ex) {
+        try {
+            turns.end(sessionId, turn, StopReason.ERROR);
+        }
+        catch (TurnNoLongerRunsException ended) {
+            // as above
+        }
+        throw ex;
+    }
+}
+```
+
+The newest checkpoint is one indexed read.
+A session can hold many runs, so the harness takes the checkpoint only when it belongs to its run:
+
+```java
+SessionEvent newestCheckpoint(String sessionId, String runId) {
+    List<SessionEvent> newest = sessionService.getEvents(sessionId,
+            EventFilter.builder().eventTypes(Set.of(CHECKPOINT)).lastN(1).build());
+    boolean ofThisRun = !newest.isEmpty() && runId.equals(newest.get(0).getPayload().get("runId"));
+    return ofThisRun ? newest.get(0) : null;
+}
+```
+
+`Step`, `Outcome`, `firstStep` and `stepAfter` stand for what your harness does.
+`stepAfter` returns the first step when the run has no checkpoint yet.
+
+### What the log holds
+
+A run with three steps.
+The second step asks the person a question, and the third step runs after the answer.
+Each block is one append:
+
+```text
+TURN.STATUS         RUNNING run-1                          start
+MESSAGE             user: Book me a flight to Sofia
+
+MESSAGE             assistant: calls searchFlights         append, step 1
+MESSAGE             tool: three flights
+HARNESS.CHECKPOINT  step 1
+
+MESSAGE             assistant: Book LH1702 for 240 EUR?    park, step 2
+HARNESS.CHECKPOINT  step 2
+TURN.QUESTION       approval
+TURN.STATUS         IDLE run-1 REQUIRES_ACTION
+
+TURN.ANSWER         yes                                    resume
+TURN.STATUS         RUNNING run-1
+MESSAGE             user: yes
+
+MESSAGE             assistant: calls bookFlight            end, step 3
+MESSAGE             tool: booked
+MESSAGE             assistant: Your flight is booked.
+HARNESS.CHECKPOINT  step 3
+TURN.STATUS         IDLE run-1 END_TURN
+```
+
+Everything a turn wrote sits between the status event that started it and the one that ended it.
+Only the message events reach the next prompt.
+
+### Rules to follow
+
+- **One step, one call.** A reply with tool calls and the results of those calls go into the same `append`. Written apart, a refused second call leaves tool calls without results in the conversation.
+- **The checkpoint travels with its messages.** Do not write it in an append of its own.
+- **Name the run in the checkpoint.** A session can hold many runs. With the run id in the payload, a retry does not go on from the checkpoint of another run.
+- **A step that was not written runs again.** A retry goes on after the newest checkpoint. A step that the dead attempt started but did not write is done a second time, with its tool calls. Make such tools safe to repeat.
+- **Stop on `TurnNoLongerRunsException`.** Someone ended the turn, or a restart replaced it. The refused step is not in the log, and the harness does not write it another way.
+- **Check before a costly step.** `append` tells of an interrupt only after the work of the step is done. Before a long model call or a tool with side effects, ask `turns.status(sessionId).stillRuns(turn)`.
+- **A retry of a parked run has nothing to do.** `restart` throws `TurnParkedException`: the run waits for a person, and `answer` goes on with it. Catch the exception and drop the retry.
+- **A retry of a finished run starts it again.** See [a run that already finished](#a-run-that-already-finished).
+- **Write the messages in one place.** A harness that writes its steps itself does not call the model through the Spring AI session advisors on the same session. They store the messages too, and every message would be in the log twice.
 
 ## What it does not do
 
