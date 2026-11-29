@@ -567,6 +567,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#appending-within-a-turn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Appending within a turn
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -838,6 +849,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#appending-within-a-turn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Appending within a turn
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -970,7 +992,7 @@
 </span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="p">}</span>
 </span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>
 </span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="k">try</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">    </span><span class="c1">// run the turn: call the model, run tools, append messages</span>
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">    </span><span class="c1">// run the turn: call the model, run tools, append messages (see "Appending within a turn")</span>
 </span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">    </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">);</span>
 </span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="p">}</span>
 </span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
@@ -1120,6 +1142,12 @@ A session that is parked without a question could neither start nor resume.</p>
 <td>Throws <code>TurnNoLongerRunsException</code>.</td>
 </tr>
 <tr>
+<td><code>append</code></td>
+<td>Throws <code>TurnNoLongerRunsException</code>.</td>
+<td>Appends the events, when the turn is the caller's. Otherwise throws <code>TurnNoLongerRunsException</code>.</td>
+<td>Throws <code>TurnNoLongerRunsException</code>.</td>
+</tr>
+<tr>
 <td><code>interrupt</code></td>
 <td>Records the request.</td>
 <td>Records the request and ends the turn with <code>INTERRUPTED</code>.</td>
@@ -1134,7 +1162,7 @@ A session that is parked without a question could neither start nor resume.</p>
 </tbody>
 </table>
 <p><code>status</code> and <code>pendingQuestion</code> only read.</p>
-<p><code>end</code> and <code>park</code> write only for the turn the caller holds. In every other case they write nothing and throw <code>TurnNoLongerRunsException</code>, which carries the status as it stands.</p>
+<p><code>end</code>, <code>park</code> and <code>append</code> write only for the turn the caller holds. In every other case they write nothing and throw <code>TurnNoLongerRunsException</code>, which carries the status as it stands.</p>
 <p>Two rules of the parked state are easy to miss:</p>
 <ul>
 <li><strong><code>start</code> refuses a parked session.</strong> A new turn would leave the question open. Resume the session instead.</li>
@@ -1180,10 +1208,11 @@ After five refused attempts it gives up with an <code>IllegalStateException</cod
     I -- no --&gt; K{Fifth attempt?}
     K -- no --&gt; B
     K -- yes --&gt; L([Throw IllegalStateException])</code></pre>
-<p><code>end</code>, <code>interrupt</code>, <code>park</code> and <code>resume</code> follow the same loop with their own decision:</p>
+<p><code>end</code>, <code>interrupt</code>, <code>append</code>, <code>park</code> and <code>resume</code> follow the same loop with their own decision:</p>
 <ul>
 <li><strong><code>end</code></strong> writes only while the caller's turn runs. Otherwise it writes nothing and throws <code>TurnNoLongerRunsException</code>. So a harness ends only its own turn: a late <code>end</code> never ends a later turn, and an interrupt that landed first stands.</li>
 <li><strong><code>interrupt</code></strong> writes the <code>TURN.INTERRUPT</code> event and, when a turn runs, the <code>TURN.STATUS</code> event that ends it, in one append.</li>
+<li><strong><code>append</code></strong> writes the caller's events only while the caller's turn runs, and no status event. See <a href="#appending-within-a-turn">appending within a turn</a>.</li>
 <li><strong><code>park</code></strong> and <strong><code>resume</code></strong> are described below.</li>
 </ul>
 <h2 id="events-of-your-own-in-a-transition">Events of your own in a transition<a class="headerlink" href="#events-of-your-own-in-a-transition" title="Permanent link">&para;</a></h2>
@@ -1235,6 +1264,44 @@ It also speaks for one call only. When an earlier call failed without a known ou
 An event the store refuses fails the transition and leaves the turn as it was: an id that is already in the log, a system message the service does not allow, or a batch that is too large.
 A harness that cannot write the last events of a turn ends it without them, with <code>StopReason.ERROR</code>.</p>
 <p><code>resume</code> takes the contributor only in its longest form, after the answer: <code>resume(sessionId, runId, questionEventId, answer, contributor)</code>.</p>
+<h2 id="appending-within-a-turn">Appending within a turn<a class="headerlink" href="#appending-within-a-turn" title="Permanent link">&para;</a></h2>
+<p>Between <code>start</code> and <code>end</code>, a harness appends what its turn produces.
+A plain append through the <code>SessionService</code> knows nothing of the turn.
+When an interrupt ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.</p>
+<p>Checking <code>stillRuns</code> before the append does not close the gap: the turn can end between the check and the append.
+<code>append</code> does both in one version-checked write, like a transition:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">start</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">);</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="n">Step</span><span class="w"> </span><span class="n">step</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="n">steps</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">        </span><span class="n">turns</span><span class="p">.</span><span class="na">append</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">eventsOf</span><span class="p">(</span><span class="n">step</span><span class="p">));</span><span class="w">   </span><span class="c1">// messages and events of your own</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">);</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">}</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="c1">// the turn was ended from outside: this call wrote nothing, stop here</span>
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="p">}</span>
+</span><span id="__span-7-11"><a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">RuntimeException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-12"><a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">    </span><span class="c1">// a failed step ends the turn, as in "Using it"</span>
+</span><span id="__span-7-13"><a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-14"><a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="w">        </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">ERROR</span><span class="p">);</span>
+</span><span id="__span-7-15"><a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-7-16"><a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="w">    </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ended</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-17"><a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="w">        </span><span class="c1">// as above</span>
+</span><span id="__span-7-18"><a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-7-19"><a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="w">    </span><span class="k">throw</span><span class="w"> </span><span class="n">ex</span><span class="p">;</span>
+</span><span id="__span-7-20"><a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>Step</code> and <code>eventsOf</code> stand for what your harness does.</p>
+<ul>
+<li><strong>It writes only while the caller's turn runs.</strong> Otherwise it writes nothing and throws <code>TurnNoLongerRunsException</code>, also when a later turn runs under the same run id.</li>
+<li><strong>It writes no status event.</strong> The turn goes on.</li>
+<li><strong>It tells the harness of an interrupt, at the next write.</strong> Every append reads the status. The harness learns of an interrupt only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check <code>turns.status(sessionId).stillRuns(turn)</code> first.</li>
+<li><strong>A reply and its tool results belong in one append.</strong> A reply with tool calls that is written alone can be left without results when the next append is refused, and the next prompt then carries unanswered tool calls.</li>
+<li><strong>It takes any events but the turn's own</strong>, all of the same session, like a contributor.</li>
+<li><strong>It is optional.</strong> A plain append still works and still needs no turn. <code>append</code> costs two reads and one write, where a plain append costs one write.</li>
+<li><strong>A repeat never writes twice, and does not report success.</strong> A call that failed without a known outcome, a store timeout for example, may have written its events. While the turn runs, the store refuses the known ids and the repeat fails with an <code>IllegalArgumentException</code>. Once the turn was ended, the repeat throws <code>TurnNoLongerRunsException</code>. Neither says that the step is missing: a harness that must know looks for the ids of its events in the log.</li>
+<li><strong>Parallel steps append together.</strong> Every append on the session competes for the same version, and a write that loses is repeated five times in all. More than five appends at the same moment can make one fail although the turn runs, so collect the events of parallel steps and append them in one call.</li>
+</ul>
 <h2 id="the-types">The types<a class="headerlink" href="#the-types" title="Permanent link">&para;</a></h2>
 <pre class="mermaid"><code>classDiagram
     direction LR
@@ -1244,6 +1311,7 @@ A harness that cannot write the last events of a turn ends it without them, with
         +start(sessionId, runId) TurnStatus
         +end(sessionId, turn, StopReason) TurnStatus
         +interrupt(sessionId, reason) TurnStatus
+        +append(sessionId, turn, events)
         +park(sessionId, turn, Question) TurnStatus
         +pendingQuestion(sessionId) SessionEvent
         +resume(sessionId, runId, answer) TurnStatus
@@ -1343,10 +1411,10 @@ The answer is Spring AI's <code>ToolCallDecisions</code>.</p>
     Note over U,S: the harness runs the allowed tools&lt;br/&gt;and the turn goes on</code></pre>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>No guard on the log.</strong> An append never needs a running turn. A harness that does not call <code>start</code> still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service.</li>
+<li><strong>No guard on the log.</strong> An append through the <code>SessionService</code> never needs a running turn. A harness that does not call <code>start</code> still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses <a href="#appending-within-a-turn"><code>append</code></a>.</li>
 <li><strong>No lease.</strong> A turn whose harness died stays <code>RUNNING</code> until someone calls <code>interrupt</code>, which ends it. A later version can add a lease that lets the next start take over a turn that ran too long.</li>
 <li><strong>One answer per question.</strong> The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.</li>
-<li><strong>No stop by itself.</strong> An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or at the latest when its own <code>end</code> throws <code>TurnNoLongerRunsException</code>. Check with <code>turns.status(sessionId).stillRuns(turn)</code>. The <a href="../chat-client/#interrupting-a-running-call"><code>ChatClient</code> binding</a> does this check for you.</li>
+<li><strong>No stop by itself.</strong> An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own <code>append</code> or <code>end</code> throws <code>TurnNoLongerRunsException</code>. Check with <code>turns.status(sessionId).stillRuns(turn)</code>. The <a href="../chat-client/#interrupting-a-running-call"><code>ChatClient</code> binding</a> does this check for you.</li>
 <li><strong>No transaction around it.</strong> Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.</li>
 </ul>
 
