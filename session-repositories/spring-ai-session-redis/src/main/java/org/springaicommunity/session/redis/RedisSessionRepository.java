@@ -19,6 +19,7 @@ package org.springaicommunity.session.redis;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -78,6 +79,12 @@ import org.springframework.util.ClassUtils;
  * missing one, and every read checks the entry against the session itself.
  *
  * <p>
+ * A session that expires also gets a native Redis TTL at its expiry plus a
+ * {@link Builder#nativeTtlGrace(Duration) grace period}, so Redis removes it if no sweep
+ * has by then. The sweep stays the way sessions are meant to go; the TTL only bounds the
+ * data when the sweep stops running.
+ *
+ * <p>
  * Event ids are scoped per session. Redis must run with
  * {@code maxmemory-policy noeviction}, or it may drop live sessions, and the scripts need
  * Redis 7 or later.
@@ -89,6 +96,11 @@ public final class RedisSessionRepository implements SessionRepository {
 
 	/** The key prefix used unless {@link Builder#keyPrefix(String)} sets another. */
 	public static final String DEFAULT_KEY_PREFIX = "ai:session:";
+
+	/**
+	 * The grace period used unless {@link Builder#nativeTtlGrace(Duration)} sets another.
+	 */
+	public static final Duration DEFAULT_NATIVE_TTL_GRACE = Duration.ofDays(30);
 
 	// The metadata keys that are always indexed for findByMetadata
 	private static final Set<String> DEFAULT_INDEXED_ATTRIBUTES = Set.of(SessionAttributes.PRINCIPAL_NAME);
@@ -130,11 +142,15 @@ public final class RedisSessionRepository implements SessionRepository {
 
 	private final String expiriesKey;
 
-	private RedisSessionRepository(StringRedisTemplate redis, Set<String> indexedAttributes, String keyPrefix) {
+	private final Duration nativeTtlGrace;
+
+	private RedisSessionRepository(StringRedisTemplate redis, Set<String> indexedAttributes, String keyPrefix,
+			Duration nativeTtlGrace) {
 		this.redis = redis;
 		this.indexedAttributes = Set.copyOf(indexedAttributes);
 		this.keyPrefix = keyPrefix;
 		this.expiriesKey = keyPrefix + "expiries";
+		this.nativeTtlGrace = nativeTtlGrace;
 	}
 
 	/** Returns a new {@link Builder}. */
@@ -153,7 +169,7 @@ public final class RedisSessionRepository implements SessionRepository {
 		addIndexEntries(session, metadata);
 		Instant expiresAt = session.expiresAt();
 		String previous = this.redis.execute(SAVE, List.of(key), String.valueOf(toMicros(session.createdAt())),
-				(expiresAt != null) ? String.valueOf(toMicros(expiresAt)) : "", metadataJson);
+				(expiresAt != null) ? String.valueOf(toMicros(expiresAt)) : "", metadataJson, ttlDeadline(expiresAt));
 		if (previous != null) {
 			removeStaleIndexEntries(session.id(), this.codec.fromJsonMap(previous), metadata);
 		}
@@ -179,7 +195,7 @@ public final class RedisSessionRepository implements SessionRepository {
 		Instant expiresAt = session.expiresAt();
 		Long created = this.redis.execute(SAVE_IF_ABSENT, List.of(sessionKey(session.id())),
 				String.valueOf(toMicros(session.createdAt())),
-				(expiresAt != null) ? String.valueOf(toMicros(expiresAt)) : "", metadataJson);
+				(expiresAt != null) ? String.valueOf(toMicros(expiresAt)) : "", metadataJson, ttlDeadline(expiresAt));
 		return created != null && created == 1L;
 	}
 
@@ -517,6 +533,18 @@ public final class RedisSessionRepository implements SessionRepository {
 		return this.redis.opsForHash();
 	}
 
+	/**
+	 * The time Redis removes the session at, in epoch milliseconds: its expiry plus the
+	 * grace period, or {@code ""} for none when the session never expires or the grace is
+	 * zero.
+	 */
+	private String ttlDeadline(@Nullable Instant expiresAt) {
+		if (expiresAt == null || this.nativeTtlGrace.isZero()) {
+			return "";
+		}
+		return String.valueOf(expiresAt.plus(this.nativeTtlGrace).toEpochMilli());
+	}
+
 	private static long toMicros(Instant instant) {
 		return ChronoUnit.MICROS.between(Instant.EPOCH, instant);
 	}
@@ -544,6 +572,8 @@ public final class RedisSessionRepository implements SessionRepository {
 		private Set<String> indexedAttributes = DEFAULT_INDEXED_ATTRIBUTES;
 
 		private String keyPrefix = DEFAULT_KEY_PREFIX;
+
+		private Duration nativeTtlGrace = DEFAULT_NATIVE_TTL_GRACE;
 
 		private Builder() {
 		}
@@ -579,12 +609,25 @@ public final class RedisSessionRepository implements SessionRepository {
 			return this;
 		}
 
+		/**
+		 * How long after its expiry Redis removes a session the sweep hasn't deleted;
+		 * {@link RedisSessionRepository#DEFAULT_NATIVE_TTL_GRACE 30 days} by default, and
+		 * {@link Duration#ZERO} for no native TTL. Keep it much longer than the interval
+		 * between two sweeps, so that the sweep, not Redis, deletes expired sessions.
+		 */
+		public Builder nativeTtlGrace(Duration nativeTtlGrace) {
+			Assert.notNull(nativeTtlGrace, "nativeTtlGrace must not be null");
+			Assert.isTrue(!nativeTtlGrace.isNegative(), "nativeTtlGrace must not be negative");
+			this.nativeTtlGrace = nativeTtlGrace;
+			return this;
+		}
+
 		/** Builds the repository. */
 		public RedisSessionRepository build() {
 			Assert.notNull(this.connectionFactory, "connectionFactory must be set");
 			assertReadsFromPrimary(this.connectionFactory);
 			StringRedisTemplate redis = new StringRedisTemplate(this.connectionFactory);
-			return new RedisSessionRepository(redis, this.indexedAttributes, this.keyPrefix);
+			return new RedisSessionRepository(redis, this.indexedAttributes, this.keyPrefix, this.nativeTtlGrace);
 		}
 
 		/**

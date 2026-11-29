@@ -17,8 +17,12 @@
 package org.springaicommunity.session.redis;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -37,6 +41,7 @@ import org.springframework.data.redis.connection.lettuce.LettuceClientConfigurat
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,6 +54,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * @author Soby Chacko
  */
 class RedisSessionRepositoryIT extends AbstractSessionRepositoryContractTests {
+
+	private static final RedisScript<Long> PEXPIRETIME = RedisScript.of("return redis.call('PEXPIRETIME', KEYS[1])",
+			Long.class);
 
 	private final StringRedisTemplate redis = new StringRedisTemplate(RedisSessionTestSupport.connectionFactory());
 
@@ -237,6 +245,91 @@ class RedisSessionRepositoryIT extends AbstractSessionRepositoryContractTests {
 	}
 
 	@Test
+	void saveSetsNativeTtlAtExpiryPlusGrace() {
+		Instant expiresAt = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+		Session session = this.repository
+			.save(Session.builder().id(UUID.randomUUID().toString()).expiresAt(expiresAt).build());
+
+		assertThat(expireTime(session.id()))
+			.isEqualTo(expiresAt.plus(RedisSessionRepository.DEFAULT_NATIVE_TTL_GRACE).toEpochMilli());
+	}
+
+	@Test
+	void saveIfAbsentSetsNativeTtlAtExpiryPlusGrace() {
+		Instant expiresAt = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+		String id = UUID.randomUUID().toString();
+
+		assertThat(this.repository.saveIfAbsent(Session.builder().id(id).expiresAt(expiresAt).build())).isTrue();
+		assertThat(expireTime(id))
+			.isEqualTo(expiresAt.plus(RedisSessionRepository.DEFAULT_NATIVE_TTL_GRACE).toEpochMilli());
+	}
+
+	@Test
+	void saveMovesNativeTtlWithTheExpiry() {
+		String id = UUID.randomUUID().toString();
+		this.repository.save(Session.builder().id(id).expiresAt(Instant.now().plusSeconds(60)).build());
+		Instant later = Instant.now().plus(2, ChronoUnit.DAYS).truncatedTo(ChronoUnit.MILLIS);
+
+		this.repository.save(Session.builder().id(id).expiresAt(later).build());
+
+		assertThat(expireTime(id))
+			.isEqualTo(later.plus(RedisSessionRepository.DEFAULT_NATIVE_TTL_GRACE).toEpochMilli());
+	}
+
+	@Test
+	void sessionWithoutExpiryHasNoNativeTtl() {
+		String id = UUID.randomUUID().toString();
+		this.repository.save(Session.builder().id(id).expiresAt(Instant.now().plusSeconds(60)).build());
+
+		this.repository.save(Session.builder().id(id).build());
+
+		assertThat(expireTime(id)).isEqualTo(-1L);
+	}
+
+	@Test
+	void appendKeepsNativeTtl() {
+		Instant expiresAt = Instant.now().plus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.MILLIS);
+		Session session = this.repository
+			.save(Session.builder().id(UUID.randomUUID().toString()).expiresAt(expiresAt).build());
+
+		append(session.id(), new UserMessage("hi"));
+
+		assertThat(expireTime(session.id()))
+			.isEqualTo(expiresAt.plus(RedisSessionRepository.DEFAULT_NATIVE_TTL_GRACE).toEpochMilli());
+	}
+
+	@Test
+	void nativeTtlDeadlineInThePastIsNotApplied() {
+		// PEXPIREAT in the past would delete the session at once, behind the sweep's back
+		Instant expiresAt = Instant.now().minus(RedisSessionRepository.DEFAULT_NATIVE_TTL_GRACE).minusSeconds(60);
+		Session session = this.repository
+			.save(Session.builder().id(UUID.randomUUID().toString()).expiresAt(expiresAt).build());
+
+		assertThat(this.repository.findById(session.id())).isNotNull();
+		assertThat(expireTime(session.id())).isEqualTo(-1L);
+		assertThat(this.repository.deleteExpiredSessions(Instant.now())).isGreaterThanOrEqualTo(1);
+		assertThat(this.repository.findById(session.id())).isNull();
+	}
+
+	@Test
+	void zeroGraceSetsNoNativeTtl() {
+		RedisSessionRepository repository = RedisSessionRepository.builder()
+			.connectionFactory(RedisSessionTestSupport.connectionFactory())
+			.nativeTtlGrace(Duration.ZERO)
+			.build();
+		String id = UUID.randomUUID().toString();
+		repository.save(Session.builder().id(id).expiresAt(Instant.now().plusSeconds(60)).build());
+
+		assertThat(expireTime(id)).isEqualTo(-1L);
+	}
+
+	@Test
+	void builderRejectsNegativeGrace() {
+		assertThatThrownBy(() -> RedisSessionRepository.builder().nativeTtlGrace(Duration.ofSeconds(-1)))
+			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	@Test
 	void builderNeedsConnectionFactory() {
 		assertThatThrownBy(() -> RedisSessionRepository.builder().build()).isInstanceOf(IllegalArgumentException.class);
 	}
@@ -248,6 +341,13 @@ class RedisSessionRepositoryIT extends AbstractSessionRepositoryContractTests {
 
 		assertThatThrownBy(() -> RedisSessionRepository.builder().connectionFactory(replicaReads).build())
 			.isInstanceOf(IllegalArgumentException.class);
+	}
+
+	// PEXPIRETIME: the absolute expiry in epoch millis, -1 for none, -2 for no key
+	private long expireTime(String sessionId) {
+		Long time = this.redis.execute(PEXPIRETIME,
+				List.of(RedisSessionRepository.DEFAULT_KEY_PREFIX + "s:" + sessionId));
+		return Objects.requireNonNull(time);
 	}
 
 	private void setMaxMemory(String bytes) {

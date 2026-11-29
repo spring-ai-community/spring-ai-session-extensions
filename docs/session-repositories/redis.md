@@ -122,9 +122,19 @@ It must read from the primary: a replica lags behind, so the builder rejects a L
 | `connectionFactory` | required | The connection to Redis |
 | `indexedAttributes` | the principal name | The metadata keys `findByMetadata` answers for; the principal name is always included, and a lookup on any other key finds nothing |
 | `keyPrefix` | `ai:session:` | The prefix of every key; two repositories on one Redis need different prefixes, and neither may start with the other |
+| `nativeTtlGrace` | 30 days | How long after its expiry Redis removes a session the sweep hasn't deleted; `Duration.ZERO` for no native TTL |
 
-Sessions get no Redis TTL.
 Call `deleteExpiredSessions(Instant.now())` on a schedule to delete expired sessions with their logs and index entries.
+
+### Native TTL
+
+A session that expires also gets a Redis TTL, at its expiry plus `nativeTtlGrace`.
+It is a backstop for when the sweep stops running: without it, sessions would pile up until Redis, with `noeviction`, refuses writes.
+The sweep stays the way sessions are meant to go, so keep the grace much longer than the time between two sweeps.
+
+`save.lua` and `save-if-absent.lua` set the TTL with `PEXPIREAT` on the session's own key, so it stays one key per script.
+A save without an expiry removes the TTL, appends keep it, and a deadline already in the past is skipped, as `PEXPIREAT` would delete the session at once.
+When Redis removes a session this way, its index and expiry entries stay, and reads skip them.
 
 ## Guarantees
 
@@ -143,7 +153,7 @@ Call `deleteExpiredSessions(Instant.now())` on a schedule to delete expired sess
 - **Concurrent saves of one session.** Two saves of the same session at once, one changing an indexed value or the expiry, can leave the index or the expiry set without its entry, or with an expiry later than the session's own. Then `findByMetadata` misses the session, or the sweep deletes it late or never. Avoiding this would need the indexes in the session's own script, which a cluster doesn't allow.
 - **Retries after a reconnect.** Lettuce, by default, sends a command again when the connection drops before the reply arrives. So `saveIfAbsent` can return `false` for a session it created, and `appendEvents` can report a version conflict for a batch it appended. A retried `appendEvent` is safe, because the store skips an event id it already has.
 - **Re-used ids.** If a session is deleted and created again with the same id while another call is still running, that call can remove the new session's index or expiry entries, or a long read can mix events of the old and the new session. `DefaultSessionService` creates random UUIDs, so this needs a caller that re-uses ids.
-- **Stale entries stay.** Reads skip index and expiry entries that no longer match their session. Saves and deletes remove the entries they replace, but some entries left by failed or racing calls are never removed, and the sweep checks such an expiry entry on every run.
+- **Stale entries stay.** Reads skip index and expiry entries that no longer match their session. Saves and deletes remove the entries they replace, but some entries left by failed or racing calls, or by a session the native TTL removed, are never removed, and the sweep checks such an expiry entry on every run.
 - **Microsecond times.** A session's creation and expiry times are stored to the microsecond; event times keep their full precision. Two sessions created within the same microsecond are listed by id, and a sweep whose cut-off is very close after an expiry may keep that session until the next sweep.
 - **No JDBC transaction**, like any non-JDBC store.
 
@@ -176,7 +186,7 @@ They don't cover Redis Cluster, Sentinel, failover or production latency.
 
 - Scripts only where a rule needs a check and a write in one step; see [Why scripts](#why-scripts).
 - One hash per session rather than a key per event: one slot, one `UNLINK`, and nothing for eviction or slot migration to split.
-- No native TTL: the contract counts sessions that had already expired when the sweep runs, and Redis would have removed them first.
+- The native TTL is set well after the expiry, not at it: the contract counts sessions that had already expired when the sweep runs, and a TTL at the expiry would have Redis remove them first.
 - Index keys hash the name and value, so a long value makes a short key; reads compare the real value.
 - Spring Data Redis rather than a Redis client directly, so the store picks up Boot's settings and runs on Lettuce or Jedis, standalone, Sentinel or cluster.
 
