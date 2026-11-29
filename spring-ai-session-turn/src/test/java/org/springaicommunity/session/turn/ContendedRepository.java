@@ -29,7 +29,8 @@ import org.springframework.ai.session.SessionRepository;
 
 /**
  * A repository for the turn service tests that counts the version-checked appends and can
- * run an action right after the version is read, the moment another writer would slip in.
+ * run an action at the two moments another writer would slip in: right after the version
+ * is read, before the status is read, and right before the write, after both reads.
  *
  * @author Christian Tzolov
  */
@@ -42,6 +43,10 @@ class ContendedRepository implements SessionRepository {
 	private @Nullable Runnable afterVersionRead;
 
 	private int remaining;
+
+	private @Nullable Runnable beforeWrite;
+
+	private int remainingWrites;
 
 	ContendedRepository(SessionRepository store) {
 		this.store = store;
@@ -64,9 +69,20 @@ class ContendedRepository implements SessionRepository {
 		return version;
 	}
 
+	/** Runs the action before each of the next {@code times} version-checked writes. */
+	void onWrite(int times, Runnable action) {
+		this.beforeWrite = action;
+		this.remainingWrites = times;
+	}
+
 	@Override
 	public boolean appendEvents(String sessionId, List<SessionEvent> events, long expectedVersion) {
 		this.casWrites.incrementAndGet();
+		Runnable action = this.beforeWrite;
+		if (action != null && this.remainingWrites > 0) {
+			this.remainingWrites--;
+			action.run();
+		}
 		return this.store.appendEvents(sessionId, events, expectedVersion);
 	}
 

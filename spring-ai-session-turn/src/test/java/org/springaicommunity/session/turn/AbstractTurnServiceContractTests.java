@@ -180,6 +180,70 @@ abstract class AbstractTurnServiceContractTests {
 	}
 
 	@Test
+	void stepsAreAppendedOnlyWhileTheirTurnRunsThroughTheStore() {
+		String sessionId = newSession();
+		EventType checkpointEventType = EventType.of("HARNESS.CHECKPOINT");
+		TurnStatus turn = this.turns.start(sessionId, "run-1");
+
+		this.turns.append(sessionId, turn,
+				List.of(message(sessionId, new UserMessage("u1")), own(sessionId, checkpointEventType, "1")));
+		List<SessionEvent> second = List.of(message(sessionId, new AssistantMessage("a1")),
+				own(sessionId, checkpointEventType, "2"));
+		this.turns.append(sessionId, turn, second);
+		assertThat(this.turns.status(sessionId).stillRuns(turn)).isTrue();
+		// A repeated step, after a call without a known outcome: the store knows the ids
+		assertThatThrownBy(() -> this.turns.append(sessionId, turn, second))
+			.isInstanceOf(IllegalArgumentException.class);
+
+		this.turns.interrupt(sessionId, "user pressed stop");
+		assertThatThrownBy(
+				() -> this.turns.append(sessionId, turn, List.of(message(sessionId, new AssistantMessage("late")))))
+			.isInstanceOfSatisfying(TurnNoLongerRunsException.class,
+					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+		// The same repeat once the turn was ended: refused for the turn, although the
+		// step is in the log
+		assertThatThrownBy(() -> this.turns.append(sessionId, turn, second))
+			.isInstanceOf(TurnNoLongerRunsException.class);
+
+		assertThat(labels(this.repository.findEvents(sessionId, EventFilter.all()))).containsExactly("RUNNING", "u1",
+				"HARNESS.CHECKPOINT", "a1", "HARNESS.CHECKPOINT", "TURN.INTERRUPT", "IDLE");
+		assertThat(this.sessionService.getActiveMessages(sessionId)).extracting(message -> message.getText())
+			.containsExactly("u1", "a1");
+	}
+
+	@Test
+	void concurrentAppendsOfOneTurnAllLand() throws Exception {
+		String id = newSession();
+		TurnStatus turn = this.turns.start(id, "run-1");
+		// Each append can lose to each of the others once, which stays under the five
+		// attempts of a write
+		int numberOfThreads = 4;
+		ExecutorService executor = Executors.newFixedThreadPool(numberOfThreads);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			List<Future<?>> results = new ArrayList<>();
+			for (int i = 0; i < numberOfThreads; i++) {
+				SessionEvent event = message(id, new AssistantMessage("a" + i));
+				results.add(executor.submit(() -> {
+					start.await();
+					this.turns.append(id, turn, List.of(event));
+					return null;
+				}));
+			}
+			start.countDown();
+			for (Future<?> result : results) {
+				result.get(30, TimeUnit.SECONDS);
+			}
+			assertThat(this.sessionService.getActiveMessages(id)).extracting(message -> message.getText())
+				.containsExactlyInAnyOrder("a0", "a1", "a2", "a3");
+			assertThat(this.turns.status(id).stillRuns(turn)).isTrue();
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
 	void concurrentStartsOnOneSessionLeaveExactlyOneTurn() throws Exception {
 		String id = newSession();
 		int threads = 8;

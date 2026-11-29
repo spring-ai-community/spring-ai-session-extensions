@@ -39,7 +39,7 @@ catch (TurnParkedException ex) {
 }
 
 try {
-    // run the turn: call the model, run tools, append messages
+    // run the turn: call the model, run tools, append messages (see "Appending within a turn")
     turns.end(sessionId, turn, StopReason.END_TURN);
 }
 catch (TurnNoLongerRunsException ex) {
@@ -131,12 +131,13 @@ stateDiagram-v2
 | `start` | Starts a turn. | Throws `TurnInProgressException`. | Throws `TurnParkedException`. |
 | `end` | Throws `TurnNoLongerRunsException`. | Ends the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
 | `park` | Throws `TurnNoLongerRunsException`. | Parks the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
+| `append` | Throws `TurnNoLongerRunsException`. | Appends the events, when the turn is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
 | `interrupt` | Records the request. | Records the request and ends the turn with `INTERRUPTED`. | Records the request. The question stays open. |
 | `resume` | Throws `IllegalStateException`. | Throws `TurnInProgressException`. | Records the answer and runs the turn again. |
 
 `status` and `pendingQuestion` only read.
 
-`end` and `park` write only for the turn the caller holds. In every other case they write nothing and throw `TurnNoLongerRunsException`, which carries the status as it stands.
+`end`, `park` and `append` write only for the turn the caller holds. In every other case they write nothing and throw `TurnNoLongerRunsException`, which carries the status as it stands.
 
 Two rules of the parked state are easy to miss:
 
@@ -194,10 +195,11 @@ flowchart TD
     K -- yes --> L([Throw IllegalStateException])
 ```
 
-`end`, `interrupt`, `park` and `resume` follow the same loop with their own decision:
+`end`, `interrupt`, `append`, `park` and `resume` follow the same loop with their own decision:
 
 - **`end`** writes only while the caller's turn runs. Otherwise it writes nothing and throws `TurnNoLongerRunsException`. So a harness ends only its own turn: a late `end` never ends a later turn, and an interrupt that landed first stands.
 - **`interrupt`** writes the `TURN.INTERRUPT` event and, when a turn runs, the `TURN.STATUS` event that ends it, in one append.
+- **`append`** writes the caller's events only while the caller's turn runs, and no status event. See [appending within a turn](#appending-within-a-turn).
 - **`park`** and **`resume`** are described below.
 
 ## Events of your own in a transition
@@ -266,6 +268,49 @@ A harness that cannot write the last events of a turn ends it without them, with
 
 `resume` takes the contributor only in its longest form, after the answer: `resume(sessionId, runId, questionEventId, answer, contributor)`.
 
+## Appending within a turn
+
+Between `start` and `end`, a harness appends what its turn produces.
+A plain append through the `SessionService` knows nothing of the turn.
+When an interrupt ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.
+
+Checking `stillRuns` before the append does not close the gap: the turn can end between the check and the append.
+`append` does both in one version-checked write, like a transition:
+
+```java
+TurnStatus turn = turns.start(sessionId, runId);
+try {
+    for (Step step : steps) {
+        turns.append(sessionId, turn, eventsOf(step));   // messages and events of your own
+    }
+    turns.end(sessionId, turn, StopReason.END_TURN);
+}
+catch (TurnNoLongerRunsException ex) {
+    // the turn was ended from outside: this call wrote nothing, stop here
+}
+catch (RuntimeException ex) {
+    // a failed step ends the turn, as in "Using it"
+    try {
+        turns.end(sessionId, turn, StopReason.ERROR);
+    }
+    catch (TurnNoLongerRunsException ended) {
+        // as above
+    }
+    throw ex;
+}
+```
+
+`Step` and `eventsOf` stand for what your harness does.
+
+- **It writes only while the caller's turn runs.** Otherwise it writes nothing and throws `TurnNoLongerRunsException`, also when a later turn runs under the same run id.
+- **It writes no status event.** The turn goes on.
+- **It tells the harness of an interrupt, at the next write.** Every append reads the status. The harness learns of an interrupt only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check `turns.status(sessionId).stillRuns(turn)` first.
+- **A reply and its tool results belong in one append.** A reply with tool calls that is written alone can be left without results when the next append is refused, and the next prompt then carries unanswered tool calls.
+- **It takes any events but the turn's own**, all of the same session, like a contributor.
+- **It is optional.** A plain append still works and still needs no turn. `append` costs two reads and one write, where a plain append costs one write.
+- **A repeat never writes twice, and does not report success.** A call that failed without a known outcome, a store timeout for example, may have written its events. While the turn runs, the store refuses the known ids and the repeat fails with an `IllegalArgumentException`. Once the turn was ended, the repeat throws `TurnNoLongerRunsException`. Neither says that the step is missing: a harness that must know looks for the ids of its events in the log.
+- **Parallel steps append together.** Every append on the session competes for the same version, and a write that loses is repeated five times in all. More than five appends at the same moment can make one fail although the turn runs, so collect the events of parallel steps and append them in one call.
+
 ## The types
 
 ```mermaid
@@ -277,6 +322,7 @@ classDiagram
         +start(sessionId, runId) TurnStatus
         +end(sessionId, turn, StopReason) TurnStatus
         +interrupt(sessionId, reason) TurnStatus
+        +append(sessionId, turn, events)
         +park(sessionId, turn, Question) TurnStatus
         +pendingQuestion(sessionId) SessionEvent
         +resume(sessionId, runId, answer) TurnStatus
@@ -385,8 +431,8 @@ sequenceDiagram
 
 ## What it does not do
 
-- **No guard on the log.** An append never needs a running turn. A harness that does not call `start` still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service.
+- **No guard on the log.** An append through the `SessionService` never needs a running turn. A harness that does not call `start` still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses [`append`](#appending-within-a-turn).
 - **No lease.** A turn whose harness died stays `RUNNING` until someone calls `interrupt`, which ends it. A later version can add a lease that lets the next start take over a turn that ran too long.
 - **One answer per question.** The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.
-- **No stop by itself.** An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or at the latest when its own `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#interrupting-a-running-call) does this check for you.
+- **No stop by itself.** An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own `append` or `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#interrupting-a-running-call) does this check for you.
 - **No transaction around it.** Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.

@@ -19,10 +19,11 @@ package org.springaicommunity.session.turn;
 import org.springframework.util.Assert;
 
 /**
- * Thrown by {@link TurnService#end} and {@link TurnService#park} when the turn no longer
- * runs: another writer ended it first, an {@link TurnService#interrupt interrupt} for
- * example. The call writes nothing and does not call a {@link TurnEventContributor}, so
- * it did not record the events the harness wanted to write with the transition.
+ * Thrown by {@link TurnService#end}, {@link TurnService#park} and
+ * {@link TurnService#append} when the turn no longer runs: another writer ended it first,
+ * an {@link TurnService#interrupt interrupt} for example. The call writes nothing and
+ * does not call a {@link TurnEventContributor}, so it did not record the events the
+ * harness wanted to write.
  * <p>
  * Returning the status as it stands would not be enough to tell: a later turn may have
  * ended with the same stop reason, and the caller would take another turn's end for its
@@ -39,8 +40,9 @@ import org.springframework.util.Assert;
  * catch it first.</li>
  * <li>It speaks for this call only. A harness that calls again after an earlier call
  * failed without a known outcome, a store timeout for example, gets this exception when
- * that earlier call did end the turn. Its events are then in the log: look for them by id
- * before recording the work again.</li>
+ * that earlier call did end the turn, or when it did append its events and the turn was
+ * ended since. The events are then in the log: look for them by id before recording the
+ * work again.</li>
  * </ul>
  *
  * @author Christian Tzolov
@@ -58,7 +60,7 @@ public class TurnNoLongerRunsException extends IllegalStateException {
 	/**
 	 * Creates the exception for a turn that no longer runs.
 	 * @param sessionId the session
-	 * @param turn the turn the caller wanted to end or park
+	 * @param turn the turn the caller wanted to write for
 	 * @param status the status of the session as it stands
 	 */
 	public TurnNoLongerRunsException(String sessionId, TurnStatus turn, TurnStatus status) {
@@ -76,7 +78,7 @@ public class TurnNoLongerRunsException extends IllegalStateException {
 	}
 
 	/**
-	 * Returns the turn the caller wanted to end or park: the status that
+	 * Returns the turn the caller wanted to append to, end or park: the status that
 	 * {@link TurnService#start} or {@link TurnService#resume} returned for it.
 	 */
 	public TurnStatus getTurn() {

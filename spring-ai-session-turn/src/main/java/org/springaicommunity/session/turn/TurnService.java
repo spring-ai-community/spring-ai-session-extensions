@@ -62,6 +62,10 @@ import org.springframework.util.StringUtils;
  * turns.end(sessionId, turn, StopReason.END_TURN,
  *         (current, next) -> List.of(lastReply, checkpoint));
  * }</pre>
+ * <p>
+ * Between the start and the end of a turn, {@link #append} writes the events of a step
+ * only while the turn still runs, so a harness whose turn was ended from outside never
+ * writes into the log of a later turn.
  *
  * @author Christian Tzolov
  * @since 0.11.0
@@ -74,7 +78,8 @@ public final class TurnService {
 
 	/**
 	 * The prefix of the types only the service writes, those of {@link TurnEventTypes}
-	 * and the ones it may gain: a contributor must not return them.
+	 * and the ones it may gain: a harness must not hand them in, through a contributor or
+	 * through {@link #append}.
 	 */
 	private static final String TURN_EVENT_TYPE_PREFIX = "TURN.";
 
@@ -185,6 +190,86 @@ public final class TurnService {
 			List<SessionEvent> events = opening(sessionId, contributor, current, next, running);
 			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
 		}, () -> "A turn could not be started on session '" + sessionId + "': the log kept changing");
+	}
+
+	/**
+	 * Appends the events to the session, but only while the turn still runs. A harness
+	 * that records its work step by step, the messages of a model round or a checkpoint
+	 * for example, writes each step with this method: <pre>{@code
+	 * TurnStatus turn = turns.start(sessionId, runId);
+	 * try {
+	 *     for (Step step : steps) {
+	 *         turns.append(sessionId, turn, eventsOf(step));
+	 *     }
+	 *     turns.end(sessionId, turn, StopReason.END_TURN);
+	 * }
+	 * catch (TurnNoLongerRunsException ex) {
+	 *     // the turn was ended from outside: stop the work
+	 * }
+	 * }</pre>
+	 * <p>
+	 * A turn can be ended from outside at any time, by an {@link #interrupt} for example,
+	 * and a new turn can start on the session. A plain append through the
+	 * {@link SessionService} does not notice this and writes the step into the new turn.
+	 * Reading the status first does not help: the turn can end between the read and the
+	 * append. This method checks the status and writes the events in one version-checked
+	 * write, like {@link #end}.
+	 * <p>
+	 * When the turn no longer runs, nothing is written and the call throws
+	 * {@link TurnNoLongerRunsException}. This holds also when a later turn runs under the
+	 * same run id. The harness stops its work there. It learns of an interrupt at its
+	 * next append, not during the step, so before a costly step it can read
+	 * {@link #status} and ask {@link TurnStatus#stillRuns}.
+	 * <p>
+	 * The events of one call land together or not at all. Events that belong together, a
+	 * model reply and the results of its tool calls for example, go in one call.
+	 * <p>
+	 * Calling this method is optional. A harness that does not need the check appends
+	 * through the {@link SessionService} as before: an append never requires a running
+	 * turn. The check costs two reads on top of the write.
+	 * <p>
+	 * Two things to know:
+	 * <ul>
+	 * <li>Repeating a call. After a failure with an unknown outcome, a store timeout for
+	 * example, the events may already be in the log. A repeated call never writes them
+	 * twice, but it fails: with an {@link IllegalArgumentException} while the turn runs,
+	 * because the store refuses an id it already has, or with a
+	 * {@link TurnNoLongerRunsException} when the turn was ended since. Neither failure
+	 * says that the events are missing. A harness that must know looks for their ids in
+	 * the log.</li>
+	 * <li>Appends at the same time. All appends on a session compete for the same
+	 * version. A write that loses is repeated, five times in all. With more than five
+	 * appends at the same moment one of them can fail although the turn still runs. A
+	 * harness with parallel steps collects their events and appends them in one
+	 * call.</li>
+	 * </ul>
+	 * @param sessionId the session
+	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param events the events to append, oldest first. At least one, all of this
+	 * session, and none of the turn service's own {@code TURN.*} types
+	 * @throws TurnNoLongerRunsException if the turn no longer runs; nothing was written.
+	 * It is an {@link IllegalStateException} that a retry cannot cure, so catch it first
+	 * @throws IllegalStateException if the write kept losing to other appends; nothing
+	 * was written and the call can be repeated
+	 * @throws IllegalArgumentException if the list is empty, or an event belongs to
+	 * another session or has a {@code TURN.*} type. Also when the store refuses an event:
+	 * an id that is already in the log or twice in the list, or a system message the
+	 * service does not allow
+	 * @since 0.12.0
+	 */
+	public void append(String sessionId, TurnStatus turn, List<SessionEvent> events) {
+		Assert.hasText(sessionId, "sessionId must not be null or empty");
+		String runId = runIdOf(turn);
+		Assert.notEmpty(events, "events must not be null or empty");
+		// A copy first, so that what was checked is what is written
+		List<SessionEvent> checked = checkHarnessEvents(sessionId, new ArrayList<>(events), "Event");
+		writeStatus(sessionId, (version, current) -> {
+			if (!current.stillRuns(turn)) {
+				throw new TurnNoLongerRunsException(sessionId, turn, current);
+			}
+			return this.sessionService.appendEvents(sessionId, checked, version) ? current : null;
+		}, () -> "The events of the turn of session '" + sessionId + "' under run '" + runId
+				+ "' could not be appended: the log kept changing");
 	}
 
 	/**
@@ -511,7 +596,7 @@ public final class TurnService {
 	}
 
 	/**
-	 * The run id of a turn handed to {@link #end} or {@link #park}.
+	 * The run id of a turn handed to {@link #append}, {@link #end} or {@link #park}.
 	 * @throws IllegalArgumentException if the status is not one that {@link #start} or
 	 * {@link #resume} returned
 	 */
@@ -555,25 +640,36 @@ public final class TurnService {
 			TurnStatus current, TurnStatus next) {
 		List<SessionEvent> events = contributor.contribute(current, next);
 		Assert.notNull(events, "the contributor must not return null");
+		return checkHarnessEvents(sessionId, events, "Contributed event");
+	}
+
+	/**
+	 * Checks the events a harness hands in for a write, before anything is written.
+	 * @param what how the messages name an event: where it came from
+	 * @throws IllegalArgumentException if an event is one of the turn's own types or
+	 * belongs to another session
+	 */
+	private static List<SessionEvent> checkHarnessEvents(String sessionId, List<SessionEvent> events, String what) {
 		for (SessionEvent event : events) {
-			Assert.notNull(event, "the contributor must not return a null event");
-			Assert.isTrue(sessionId.equals(event.getSessionId()), () -> "Contributed event '" + event.getId()
+			Assert.notNull(event, () -> what + "s must not be null");
+			Assert.isTrue(sessionId.equals(event.getSessionId()), () -> what + " '" + event.getId()
 					+ "' belongs to session '" + event.getSessionId() + "', not to session '" + sessionId + "'");
 			Assert.isTrue(!event.getType().name().startsWith(TURN_EVENT_TYPE_PREFIX),
-					() -> "Contributed event '" + event.getId() + "' is a " + event.getType().name()
+					() -> what + " '" + event.getId() + "' is a " + event.getType().name()
 							+ " event: only the turn service writes " + TURN_EVENT_TYPE_PREFIX + "* events");
 		}
 		return events;
 	}
 
 	/**
-	 * Runs one status write as the class description says: reads the log's version, then
-	 * the status, and hands both to the attempt, which decides and writes against that
-	 * version. An attempt that returns {@code null} lost the write to another append and
-	 * is repeated after a fresh read. Every attempt costs two reads and one write, so the
-	 * retries are spaced by the store's latency without a pause of their own.
+	 * Runs one write of a turn as the class description says: reads the log's version,
+	 * then the status, and hands both to the attempt, which decides and writes against
+	 * that version. An attempt that returns {@code null} lost the write to another append
+	 * and is repeated after a fresh read. Every attempt costs two reads and one write, so
+	 * the retries are spaced by the store's latency without a pause of their own.
 	 * @param attempt given the version and the status as read; returns the status after
-	 * the attempt, or {@code null} when its write was refused
+	 * the attempt, the one it wrote or, for a write that leaves the status as it is, the
+	 * one it read, or {@code null} when its write was refused
 	 * @param failure the message of the exception thrown when every attempt lost
 	 */
 	private TurnStatus writeStatus(String sessionId, BiFunction<Long, TurnStatus, @Nullable TurnStatus> attempt,

@@ -407,6 +407,125 @@ class TurnServiceTests {
 	}
 
 	@Test
+	void appendWritesTheEventsOfARunningTurnInOneAppend() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		int writes = this.repository.casWrites.get();
+
+		this.turns.append(this.sessionId, turn, List.of(message("a1"), checkpoint(turn.eventId())));
+
+		assertThat(this.repository.casWrites).hasValue(writes + 1);
+		// No status event is written: the turn goes on
+		assertThat(this.service.getEvents(this.sessionId)).extracting(SessionEvent::getType)
+			.containsExactly(TurnEventTypes.STATUS, EventType.MESSAGE, CHECKPOINT);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(turn);
+		assertThat(this.service.getActiveMessages(this.sessionId)).extracting(Message::getText).containsExactly("a1");
+	}
+
+	@Test
+	void appendAfterAnInterruptIsRefusedAndWritesNothing() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		int writes = this.repository.casWrites.get();
+
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of(message("a1"))))
+			.satisfies(ex -> {
+				assertThat(ex.getTurn()).isEqualTo(turn);
+				assertThat(ex.getStatus()).isEqualTo(interrupted);
+			});
+
+		assertThat(this.repository.casWrites).hasValue(writes);
+		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
+	}
+
+	@Test
+	void appendNeverWritesIntoALaterTurnUnderTheSameRunId() {
+		TurnStatus first = this.turns.start(this.sessionId, "run-1");
+		this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus second = this.turns.start(this.sessionId, "run-1");
+
+		// The interrupted turn's harness finishes its step late
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.append(this.sessionId, first, List.of(message("late"))))
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(second));
+
+		this.turns.append(this.sessionId, second, List.of(message("a1")));
+		assertThat(this.service.getActiveMessages(this.sessionId)).extracting(Message::getText).containsExactly("a1");
+	}
+
+	@Test
+	void appendThatAnInterruptOvertakesIsRefusedAndWritesNothing() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		// The interrupt lands after the append read the status and before it writes: a
+		// check before a plain append would have passed
+		this.repository.onWrite(1, () -> {
+			this.store.appendEvent(SessionStatusEvents.interrupt(this.sessionId, "stop"));
+			this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.INTERRUPTED));
+		});
+		int writes = this.repository.casWrites.get();
+
+		assertThatExceptionOfType(TurnNoLongerRunsException.class)
+			.isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of(message("a1"))))
+			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+
+		// One write was tried and refused; the fresh read then saw the interrupt
+		assertThat(this.repository.casWrites).hasValue(writes + 1);
+		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
+	}
+
+	@Test
+	void appendThatLosesTheRaceToAnotherAppendRetriesAndWins() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		this.repository.onVersionRead(1, () -> this.store.appendEvent(message("other")));
+		int writes = this.repository.casWrites.get();
+
+		this.turns.append(this.sessionId, turn, List.of(message("a1")));
+
+		assertThat(this.repository.casWrites).hasValue(writes + 2);
+		assertThat(this.service.getActiveMessages(this.sessionId)).extracting(Message::getText)
+			.containsExactly("other", "a1");
+	}
+
+	@Test
+	void appendThatKeepsLosingThrowsAndTheTurnStillRuns() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		this.repository.onVersionRead(Integer.MAX_VALUE, () -> this.store.appendEvent(message("other")));
+		int writes = this.repository.casWrites.get();
+
+		assertThatIllegalStateException()
+			.isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of(message("a1"))))
+			.isNotInstanceOf(TurnNoLongerRunsException.class)
+			.withMessageContaining("kept changing");
+
+		assertThat(this.repository.casWrites).hasValue(writes + 5);
+		assertThat(this.turns.status(this.sessionId).stillRuns(turn)).isTrue();
+		assertThat(this.service.getActiveMessages(this.sessionId)).extracting(Message::getText).doesNotContain("a1");
+	}
+
+	@Test
+	void appendRefusesWhatIsNotAHarnesssEventOfTheTurn() {
+		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
+		String other = this.service.create(CreateSessionRequest.builder().build()).id();
+		int writes = this.repository.casWrites.get();
+
+		assertThatIllegalArgumentException().isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of()));
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.append(this.sessionId, turn,
+					List.of(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.END_TURN))))
+			.withMessageContaining("TURN.STATUS");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.append(this.sessionId, turn,
+					List.of(SessionEvent.builder().sessionId(other).message(new UserMessage("u1")).build())))
+			.withMessageContaining(other);
+		// An idle status is not a turn
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> this.turns.append(this.sessionId, TurnStatus.idle(), List.of(message("a1"))));
+
+		assertThat(this.repository.casWrites).hasValue(writes);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(turn);
+	}
+
+	@Test
 	void startAppendsTheContributedEventsAfterItsStatusInOneAppend() {
 		List<TurnStatus> seen = new ArrayList<>();
 
