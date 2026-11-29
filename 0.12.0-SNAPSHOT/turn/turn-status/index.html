@@ -639,6 +639,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-harness-that-writes-its-own-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A harness that writes its own steps
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A harness that writes its own steps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-call-for-which-moment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which call for which moment
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-log-holds_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the log holds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rules-to-follow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules to follow
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -960,6 +1021,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-harness-that-writes-its-own-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A harness that writes its own steps
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A harness that writes its own steps">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#which-call-for-which-moment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Which call for which moment
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-log-holds_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the log holds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rules-to-follow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Rules to follow
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-it-does-not-do" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1096,6 +1218,7 @@ When that turn no longer runs, because an interrupt ended it for example, <code>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">turns</span><span class="p">.</span><span class="na">interrupt</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="s">"user pressed stop"</span><span class="p">);</span><span class="w">  </span><span class="c1">// ends the running turn</span>
 </span></code></pre></div>
 <p><code>TurnService</code> keeps no state. It reads and writes through the <code>SessionService</code>, so you can create one per call or keep one.</p>
+<p>For a harness that writes its work to the log step by step, with a pause for a person and a retry after the harness died, see <a href="#a-harness-that-writes-its-own-steps">a harness that writes its own steps</a>.</p>
 <h2 id="what-the-log-holds">What the log holds<a class="headerlink" href="#what-the-log-holds" title="Permanent link">&para;</a></h2>
 <p>Every change is an event in the session's log.</p>
 <table>
@@ -1579,6 +1702,189 @@ The answer is Spring AI's <code>ToolCallDecisions</code>.</p>
     U-&gt;&gt;T: resume(sessionId, "run-2", decisions)
     T-&gt;&gt;S: appendEvents [TURN.ANSWER,&lt;br/&gt;TURN.STATUS RUNNING]
     Note over U,S: the harness runs the allowed tools&lt;br/&gt;and the turn goes on</code></pre>
+<h2 id="a-harness-that-writes-its-own-steps">A harness that writes its own steps<a class="headerlink" href="#a-harness-that-writes-its-own-steps" title="Permanent link">&para;</a></h2>
+<p>The sections above describe one method each.
+This section shows them together, for a harness that does its work in steps and writes each step to the log itself.
+The <a href="../chat-client/"><code>ChatClient</code> binding</a> works differently: there the advisors write the messages.</p>
+<p>A step is what the harness writes in one append:</p>
+<ul>
+<li><strong>The messages of the step.</strong> A reply of the model and the results of its tool calls, as ordinary message events.</li>
+<li><strong>An event of the harness's own type.</strong> A checkpoint that says where the run stands, for example. After a pause or a restart the harness goes on from its newest checkpoint.</li>
+</ul>
+<p>A checkpoint is an event like any other, with a type and a payload of your choice:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="kd">static</span><span class="w"> </span><span class="kd">final</span><span class="w"> </span><span class="n">EventType</span><span class="w"> </span><span class="n">CHECKPOINT</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">EventType</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="s">"HARNESS.CHECKPOINT"</span><span class="p">);</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">SessionEvent</span><span class="w"> </span><span class="n">checkpoint</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SessionEvent</span><span class="p">.</span><span class="na">builder</span><span class="p">()</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span><span class="p">.</span><span class="na">sessionId</span><span class="p">(</span><span class="n">sessionId</span><span class="p">)</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span><span class="p">.</span><span class="na">type</span><span class="p">(</span><span class="n">CHECKPOINT</span><span class="p">)</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">    </span><span class="p">.</span><span class="na">payload</span><span class="p">(</span><span class="s">"runId"</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">)</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="p">.</span><span class="na">payload</span><span class="p">(</span><span class="s">"step"</span><span class="p">,</span><span class="w"> </span><span class="s">"2"</span><span class="p">)</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="p">.</span><span class="na">build</span><span class="p">();</span>
+</span></code></pre></div>
+<h3 id="which-call-for-which-moment">Which call for which moment<a class="headerlink" href="#which-call-for-which-moment" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>The moment</th>
+<th>The call</th>
+<th>What lands in one append</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The run starts</td>
+<td><code>start</code> with a contributor</td>
+<td>The status <code>RUNNING</code>, then the user's message</td>
+</tr>
+<tr>
+<td>A step is done</td>
+<td><code>append</code></td>
+<td>The messages of the step and its checkpoint</td>
+</tr>
+<tr>
+<td>The run needs a person</td>
+<td><code>park</code> with a contributor</td>
+<td>The last step, then the question and the status <code>IDLE</code> with <code>REQUIRES_ACTION</code></td>
+</tr>
+<tr>
+<td>The answer arrives</td>
+<td><code>resume</code> with a contributor</td>
+<td>The answer and the status <code>RUNNING</code>, then the person's reply as a message</td>
+</tr>
+<tr>
+<td>The run is done</td>
+<td><code>end</code> with a contributor</td>
+<td>The last step, then the status <code>IDLE</code> with <code>END_TURN</code></td>
+</tr>
+<tr>
+<td>The run fails</td>
+<td><code>end</code> with <code>ERROR</code></td>
+<td>The status <code>IDLE</code> with <code>ERROR</code></td>
+</tr>
+<tr>
+<td>The harness died and the run is retried</td>
+<td><code>restart</code></td>
+<td>The status <code>IDLE</code> with <code>SUPERSEDED</code>, then the status <code>RUNNING</code></td>
+</tr>
+</tbody>
+</table>
+<p>The rule behind the table: what must not be separated goes into one call.
+A crash then never leaves a status without the step it belongs to, or a step without its status.</p>
+<h3 id="the-code">The code<a class="headerlink" href="#the-code" title="Permanent link">&para;</a></h3>
+<p>The harness has three ways in.
+Each one gets a turn and hands it to the same loop:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1">// A new run</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kt">void</span><span class="w"> </span><span class="nf">run</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">runId</span><span class="p">,</span><span class="w"> </span><span class="n">SessionEvent</span><span class="w"> </span><span class="n">userMessage</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">    </span><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">start</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">List</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">userMessage</span><span class="p">));</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">    </span><span class="n">work</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">firstStep</span><span class="p">());</span>
+</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="p">}</span>
+</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>
+</span><span id="__span-12-7"><a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="c1">// The person answered. The run id is the one the run parked under</span>
+</span><span id="__span-12-8"><a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="kt">void</span><span class="w"> </span><span class="nf">answer</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">runId</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">answer</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-12-9"><a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="w">    </span><span class="n">SessionEvent</span><span class="w"> </span><span class="n">question</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">pendingQuestion</span><span class="p">(</span><span class="n">sessionId</span><span class="p">);</span>
+</span><span id="__span-12-10"><a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">question</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="kc">null</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-12-11"><a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="w">        </span><span class="k">return</span><span class="p">;</span><span class="w">                                              </span><span class="c1">// no question is open</span>
+</span><span id="__span-12-12"><a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-12-13"><a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="w">    </span><span class="n">SessionEvent</span><span class="w"> </span><span class="n">reply</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">SessionEvent</span><span class="p">.</span><span class="na">builder</span><span class="p">().</span><span class="na">sessionId</span><span class="p">(</span><span class="n">sessionId</span><span class="p">).</span><span class="na">message</span><span class="p">(</span><span class="k">new</span><span class="w"> </span><span class="n">UserMessage</span><span class="p">(</span><span class="n">answer</span><span class="p">)).</span><span class="na">build</span><span class="p">();</span>
+</span><span id="__span-12-14"><a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="w">    </span><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">resume</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">,</span><span class="w"> </span><span class="n">question</span><span class="p">.</span><span class="na">getId</span><span class="p">(),</span><span class="w"> </span><span class="n">answer</span><span class="p">,</span>
+</span><span id="__span-12-15"><a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a><span class="w">            </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">List</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">reply</span><span class="p">));</span>
+</span><span id="__span-12-16"><a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a><span class="w">    </span><span class="n">work</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">stepAfter</span><span class="p">(</span><span class="n">newestCheckpoint</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">)));</span>
+</span><span id="__span-12-17"><a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a><span class="p">}</span>
+</span><span id="__span-12-18"><a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a>
+</span><span id="__span-12-19"><a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a><span class="c1">// The harness died during the run, and the run is retried</span>
+</span><span id="__span-12-20"><a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a><span class="kt">void</span><span class="w"> </span><span class="nf">retry</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">runId</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-12-21"><a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a><span class="w">    </span><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">restart</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">);</span>
+</span><span id="__span-12-22"><a id="__codelineno-12-22" name="__codelineno-12-22" href="#__codelineno-12-22"></a><span class="w">    </span><span class="n">work</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">stepAfter</span><span class="p">(</span><span class="n">newestCheckpoint</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">)));</span>
+</span><span id="__span-12-23"><a id="__codelineno-12-23" name="__codelineno-12-23" href="#__codelineno-12-23"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>answer</code> records the person's reply twice, and each record has its own reader.
+The <code>TURN.ANSWER</code> event closes the question.
+The message puts the reply into the conversation, where the model reads it in the next step.</p>
+<p>A refused <code>start</code>, <code>resume</code> or <code>restart</code> throws, as the <a href="#what-each-method-does-in-each-state">state table</a> says.</p>
+<p>The loop runs the steps and picks the call for each:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kt">void</span><span class="w"> </span><span class="nf">work</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">Step</span><span class="w"> </span><span class="n">step</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">        </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="kc">true</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">            </span><span class="n">Outcome</span><span class="w"> </span><span class="n">outcome</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">step</span><span class="p">.</span><span class="na">run</span><span class="p">();</span><span class="w">                    </span><span class="c1">// call the model, run the tools</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">            </span><span class="n">List</span><span class="o">&lt;</span><span class="n">SessionEvent</span><span class="o">&gt;</span><span class="w"> </span><span class="n">events</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">outcome</span><span class="p">.</span><span class="na">events</span><span class="p">();</span><span class="w">    </span><span class="c1">// the messages and the checkpoint</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">            </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">outcome</span><span class="p">.</span><span class="na">needsAPerson</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="w">                </span><span class="n">turns</span><span class="p">.</span><span class="na">park</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">outcome</span><span class="p">.</span><span class="na">question</span><span class="p">(),</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">events</span><span class="p">);</span>
+</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="w">                </span><span class="k">return</span><span class="p">;</span>
+</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="w">            </span><span class="p">}</span>
+</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="w">            </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">outcome</span><span class="p">.</span><span class="na">isLast</span><span class="p">())</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="w">                </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">events</span><span class="p">);</span>
+</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="w">                </span><span class="k">return</span><span class="p">;</span>
+</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="w">            </span><span class="p">}</span>
+</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="w">            </span><span class="n">turns</span><span class="p">.</span><span class="na">append</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">events</span><span class="p">);</span>
+</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="w">            </span><span class="n">step</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">outcome</span><span class="p">.</span><span class="na">nextStep</span><span class="p">();</span>
+</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-13-18"><a id="__codelineno-13-18" name="__codelineno-13-18" href="#__codelineno-13-18"></a><span class="w">    </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-19"><a id="__codelineno-13-19" name="__codelineno-13-19" href="#__codelineno-13-19"></a><span class="w">        </span><span class="c1">// the turn was ended from outside, or a restart replaced it: stop here.</span>
+</span><span id="__span-13-20"><a id="__codelineno-13-20" name="__codelineno-13-20" href="#__codelineno-13-20"></a><span class="w">        </span><span class="c1">// The step that was refused is not in the log</span>
+</span><span id="__span-13-21"><a id="__codelineno-13-21" name="__codelineno-13-21" href="#__codelineno-13-21"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-13-22"><a id="__codelineno-13-22" name="__codelineno-13-22" href="#__codelineno-13-22"></a><span class="w">    </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">RuntimeException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-23"><a id="__codelineno-13-23" name="__codelineno-13-23" href="#__codelineno-13-23"></a><span class="w">        </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-24"><a id="__codelineno-13-24" name="__codelineno-13-24" href="#__codelineno-13-24"></a><span class="w">            </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">ERROR</span><span class="p">);</span>
+</span><span id="__span-13-25"><a id="__codelineno-13-25" name="__codelineno-13-25" href="#__codelineno-13-25"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-13-26"><a id="__codelineno-13-26" name="__codelineno-13-26" href="#__codelineno-13-26"></a><span class="w">        </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ended</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-13-27"><a id="__codelineno-13-27" name="__codelineno-13-27" href="#__codelineno-13-27"></a><span class="w">            </span><span class="c1">// as above</span>
+</span><span id="__span-13-28"><a id="__codelineno-13-28" name="__codelineno-13-28" href="#__codelineno-13-28"></a><span class="w">        </span><span class="p">}</span>
+</span><span id="__span-13-29"><a id="__codelineno-13-29" name="__codelineno-13-29" href="#__codelineno-13-29"></a><span class="w">        </span><span class="k">throw</span><span class="w"> </span><span class="n">ex</span><span class="p">;</span>
+</span><span id="__span-13-30"><a id="__codelineno-13-30" name="__codelineno-13-30" href="#__codelineno-13-30"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-13-31"><a id="__codelineno-13-31" name="__codelineno-13-31" href="#__codelineno-13-31"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>The newest checkpoint is one indexed read.
+A session can hold many runs, so the harness takes the checkpoint only when it belongs to its run:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">SessionEvent</span><span class="w"> </span><span class="nf">newestCheckpoint</span><span class="p">(</span><span class="n">String</span><span class="w"> </span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">String</span><span class="w"> </span><span class="n">runId</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">    </span><span class="n">List</span><span class="o">&lt;</span><span class="n">SessionEvent</span><span class="o">&gt;</span><span class="w"> </span><span class="n">newest</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">sessionService</span><span class="p">.</span><span class="na">getEvents</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">            </span><span class="n">EventFilter</span><span class="p">.</span><span class="na">builder</span><span class="p">().</span><span class="na">eventTypes</span><span class="p">(</span><span class="n">Set</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">CHECKPOINT</span><span class="p">)).</span><span class="na">lastN</span><span class="p">(</span><span class="mi">1</span><span class="p">).</span><span class="na">build</span><span class="p">());</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span><span class="kt">boolean</span><span class="w"> </span><span class="n">ofThisRun</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">!</span><span class="n">newest</span><span class="p">.</span><span class="na">isEmpty</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">runId</span><span class="p">.</span><span class="na">equals</span><span class="p">(</span><span class="n">newest</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="mi">0</span><span class="p">).</span><span class="na">getPayload</span><span class="p">().</span><span class="na">get</span><span class="p">(</span><span class="s">"runId"</span><span class="p">));</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">ofThisRun</span><span class="w"> </span><span class="o">?</span><span class="w"> </span><span class="n">newest</span><span class="p">.</span><span class="na">get</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="w"> </span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">;</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>Step</code>, <code>Outcome</code>, <code>firstStep</code> and <code>stepAfter</code> stand for what your harness does.
+<code>stepAfter</code> returns the first step when the run has no checkpoint yet.</p>
+<h3 id="what-the-log-holds_1">What the log holds<a class="headerlink" href="#what-the-log-holds_1" title="Permanent link">&para;</a></h3>
+<p>A run with three steps.
+The second step asks the person a question, and the third step runs after the answer.
+Each block is one append:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>TURN.STATUS         RUNNING run-1                          start
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>MESSAGE             user: Book me a flight to Sofia
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>MESSAGE             assistant: calls searchFlights         append, step 1
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>MESSAGE             tool: three flights
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>HARNESS.CHECKPOINT  step 1
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>
+</span><span id="__span-15-8"><a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a>MESSAGE             assistant: Book LH1702 for 240 EUR?    park, step 2
+</span><span id="__span-15-9"><a id="__codelineno-15-9" name="__codelineno-15-9" href="#__codelineno-15-9"></a>HARNESS.CHECKPOINT  step 2
+</span><span id="__span-15-10"><a id="__codelineno-15-10" name="__codelineno-15-10" href="#__codelineno-15-10"></a>TURN.QUESTION       approval
+</span><span id="__span-15-11"><a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>TURN.STATUS         IDLE run-1 REQUIRES_ACTION
+</span><span id="__span-15-12"><a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>
+</span><span id="__span-15-13"><a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>TURN.ANSWER         yes                                    resume
+</span><span id="__span-15-14"><a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>TURN.STATUS         RUNNING run-1
+</span><span id="__span-15-15"><a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>MESSAGE             user: yes
+</span><span id="__span-15-16"><a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>
+</span><span id="__span-15-17"><a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>MESSAGE             assistant: calls bookFlight            end, step 3
+</span><span id="__span-15-18"><a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>MESSAGE             tool: booked
+</span><span id="__span-15-19"><a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a>MESSAGE             assistant: Your flight is booked.
+</span><span id="__span-15-20"><a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>HARNESS.CHECKPOINT  step 3
+</span><span id="__span-15-21"><a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>TURN.STATUS         IDLE run-1 END_TURN
+</span></code></pre></div>
+<p>Everything a turn wrote sits between the status event that started it and the one that ended it.
+Only the message events reach the next prompt.</p>
+<h3 id="rules-to-follow">Rules to follow<a class="headerlink" href="#rules-to-follow" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>One step, one call.</strong> A reply with tool calls and the results of those calls go into the same <code>append</code>. Written apart, a refused second call leaves tool calls without results in the conversation.</li>
+<li><strong>The checkpoint travels with its messages.</strong> Do not write it in an append of its own.</li>
+<li><strong>Name the run in the checkpoint.</strong> A session can hold many runs. With the run id in the payload, a retry does not go on from the checkpoint of another run.</li>
+<li><strong>A step that was not written runs again.</strong> A retry goes on after the newest checkpoint. A step that the dead attempt started but did not write is done a second time, with its tool calls. Make such tools safe to repeat.</li>
+<li><strong>Stop on <code>TurnNoLongerRunsException</code>.</strong> Someone ended the turn, or a restart replaced it. The refused step is not in the log, and the harness does not write it another way.</li>
+<li><strong>Check before a costly step.</strong> <code>append</code> tells of an interrupt only after the work of the step is done. Before a long model call or a tool with side effects, ask <code>turns.status(sessionId).stillRuns(turn)</code>.</li>
+<li><strong>A retry of a parked run has nothing to do.</strong> <code>restart</code> throws <code>TurnParkedException</code>: the run waits for a person, and <code>answer</code> goes on with it. Catch the exception and drop the retry.</li>
+<li><strong>A retry of a finished run starts it again.</strong> See <a href="#a-run-that-already-finished">a run that already finished</a>.</li>
+<li><strong>Write the messages in one place.</strong> A harness that writes its steps itself does not call the model through the Spring AI session advisors on the same session. They store the messages too, and every message would be in the log twice.</li>
+</ul>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>No guard on the log.</strong> An append through the <code>SessionService</code> never needs a running turn. A harness that does not call <code>start</code> still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses <a href="#appending-within-a-turn"><code>append</code></a>.</li>
