@@ -54,6 +54,16 @@ public enum StopReason {
 	 * stream, closed the connection or timed out. Nobody asked the session to stop, so no
 	 * {@link TurnEventTypes#INTERRUPT} event goes with this reason.
 	 */
-	CANCELLED
+	CANCELLED,
+
+	/**
+	 * A new turn of the same run replaced the turn: {@link TurnService#restart} was
+	 * called while it still ran. The {@code STATUS} event that starts the new turn
+	 * follows right after the one with this reason, so an idle session never has this
+	 * reason. Written by {@link TurnService#restart} only, so {@link TurnService#end}
+	 * refuses it.
+	 * @since 0.12.0
+	 */
+	SUPERSEDED
 
 }

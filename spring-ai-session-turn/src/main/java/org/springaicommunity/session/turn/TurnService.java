@@ -49,16 +49,16 @@ import org.springframework.util.StringUtils;
  * turns.end(sessionId, turn, StopReason.END_TURN);
  * }</pre>
  * <p>
- * A turn is identified by the status that {@link #start} or {@link #resume} returned for
- * it, not by its run id: {@link #end} and {@link #park} take that status. A run id may
- * repeat, a run may hold successive turns of a session, so only the status tells one turn
- * from a later one under the same run id.
+ * A turn is identified by the status that {@link #start}, {@link #restart} or
+ * {@link #resume} returned for it, not by its run id: {@link #end} and {@link #park} take
+ * that status. A run id may repeat, a run may hold successive turns of a session, so only
+ * the status tells one turn from a later one under the same run id.
  * <p>
  * A harness that records its own work in the log, the last messages of a turn or a
- * checkpoint to resume from, hands {@link #start}, {@link #end}, {@link #park} and
- * {@link #resume} a {@link TurnEventContributor}. Its events are written in the same
- * append as the status events, so a crash never leaves the status without the work it
- * goes with, or the work without its status. <pre>{@code
+ * checkpoint to resume from, hands {@link #start}, {@link #restart}, {@link #end},
+ * {@link #park} and {@link #resume} a {@link TurnEventContributor}. Its events are
+ * written in the same append as the status events, so a crash never leaves the status
+ * without the work it goes with, or the work without its status. <pre>{@code
  * turns.end(sessionId, turn, StopReason.END_TURN,
  *         (current, next) -> List.of(lastReply, checkpoint));
  * }</pre>
@@ -66,6 +66,9 @@ import org.springframework.util.StringUtils;
  * Between the start and the end of a turn, {@link #append} writes the events of a step
  * only while the turn still runs, so a harness whose turn was ended from outside never
  * writes into the log of a later turn.
+ * <p>
+ * A run that is retried after its harness died during a turn calls {@link #restart}. It
+ * replaces the dead turn with a new one, where {@link #start} would refuse the retry.
  *
  * @author Christian Tzolov
  * @since 0.11.0
@@ -125,7 +128,7 @@ public final class TurnService {
 	 * <p>
 	 * The turn runs until {@link #end} or {@link #interrupt} ends it, however long that
 	 * takes. A harness that dies in between leaves the session busy until someone
-	 * interrupts it.
+	 * interrupts it, or until its run is started again with {@link #restart}.
 	 * <p>
 	 * Starting a turn is optional. A harness that never calls this method leaves the
 	 * session idle and appends events freely: an append never requires a running turn.
@@ -193,6 +196,111 @@ public final class TurnService {
 	}
 
 	/**
+	 * Starts a turn for a run that is started again. Works as
+	 * {@link #start(String, String)}, with one difference: a turn that already runs under
+	 * the same run id does not refuse the call. The new turn replaces it.
+	 * <p>
+	 * Use it when a run is retried after its harness died during a turn: a queue
+	 * redelivers the job, or a workflow engine repeats the activity. The dead turn is
+	 * still recorded as {@code RUNNING}, so {@code start} refuses the retry with
+	 * {@link TurnInProgressException}. <pre>{@code
+	 * TurnStatus turn = turns.restart(sessionId, runId);
+	 * }</pre>
+	 * <p>
+	 * What the call does depends on the session:
+	 * <ul>
+	 * <li>No turn runs: it starts a turn, as {@code start} does.</li>
+	 * <li>A turn runs under the same run id: it ends that turn with
+	 * {@link StopReason#SUPERSEDED} and starts the new one. Both status events land in
+	 * one append, so no other writer gets between them.</li>
+	 * <li>A turn runs under another run id: it throws
+	 * {@link TurnInProgressException}.</li>
+	 * <li>The session is parked on a question: it throws
+	 * {@link TurnParkedException}.</li>
+	 * </ul>
+	 * <p>
+	 * Three things to know:
+	 * <ul>
+	 * <li>The caller decides that the earlier attempt is dead. The service cannot tell a
+	 * dead harness from a slow one. When a second request under the same run id is a
+	 * duplicate that must be refused, call {@code start}.</li>
+	 * <li>An earlier attempt that is still alive learns of it at its next write. Its
+	 * {@link #append}, {@link #end} or {@link #park} throws
+	 * {@link TurnNoLongerRunsException}, because its turn was replaced. It stops its work
+	 * there and does not restart the run, or the two attempts would keep replacing each
+	 * other. When two callers restart a run at the same moment, both calls succeed and
+	 * the turn of the later one stays.</li>
+	 * <li>The call does not look at how the last turn ended. A run whose turn already ran
+	 * to its end is started again. A harness that must not repeat a finished run reads
+	 * {@link #status} first.</li>
+	 * </ul>
+	 * @param sessionId the session
+	 * @param runId the run that is started again; required
+	 * @return the new status, {@code RUNNING} under the run id
+	 * @throws TurnInProgressException if a turn runs on the session under another run id
+	 * @throws TurnParkedException if the session is parked on a question; {@link #resume}
+	 * answers it and starts the turn
+	 * @throws IllegalStateException if the write kept losing to other appends; the
+	 * session is left as it was and the call can be retried
+	 * @throws IllegalArgumentException if the session does not exist
+	 * @since 0.12.0
+	 */
+	public TurnStatus restart(String sessionId, String runId) {
+		return restart(sessionId, runId, TurnEventContributor.none());
+	}
+
+	/**
+	 * Starts a turn for a run that is started again and appends the contributor's events
+	 * with it. Works as {@link #restart(String, String)}; the contributed events land in
+	 * the same append, after the status events.
+	 * <p>
+	 * The contributor can tell whether a turn is replaced: {@code current} is
+	 * {@code RUNNING} then, and idle otherwise. A harness can record this way that the
+	 * new turn takes up the work of an attempt that died: <pre>{@code
+	 * TurnStatus turn = turns.restart(sessionId, runId, (current, next) -> {
+	 *     boolean replaces = current.isRunning();
+	 *     return List.of(attemptEvent(sessionId, next.eventId(), replaces));
+	 * });
+	 * }</pre>
+	 * @param sessionId the session
+	 * @param runId the run that is started again; required
+	 * @param contributor contributes the events to append after the status events
+	 * @return the new status, {@code RUNNING} under the run id
+	 * @throws TurnInProgressException if a turn runs on the session under another run id
+	 * @throws TurnParkedException if the session is parked on a question
+	 * @throws IllegalStateException if the write kept losing to other appends
+	 * @throws IllegalArgumentException if the session does not exist, or a contributed
+	 * event is one of the turn's own types or belongs to another session
+	 * @since 0.12.0
+	 */
+	public TurnStatus restart(String sessionId, String runId, TurnEventContributor contributor) {
+		Assert.hasText(sessionId, "sessionId must not be null or empty");
+		Assert.hasText(runId, "runId must not be null or empty: it names the turn a restart replaces");
+		Assert.notNull(contributor, "contributor must not be null");
+		return writeStatus(sessionId, (version, current) -> {
+			String runningRunId = current.runningRunId();
+			if (runningRunId != null && !runningRunId.equals(runId)) {
+				throw new TurnInProgressException(sessionId, runningRunId);
+			}
+			if (current.isParked()) {
+				// A parked session holds no turn to replace: the caller resumes instead
+				throw new TurnParkedException(sessionId);
+			}
+			// The turn that is replaced gets its end, right before the new start. Built
+			// first, so that the timestamps of the two events follow their order
+			SessionEvent superseded = (runningRunId != null)
+					? SessionStatusEvents.idle(sessionId, runId, StopReason.SUPERSEDED) : null;
+			SessionEvent running = SessionStatusEvents.running(sessionId, runId);
+			TurnStatus next = TurnStatus.from(running);
+			List<SessionEvent> events = (superseded != null)
+					? opening(sessionId, contributor, current, next, superseded, running)
+					: opening(sessionId, contributor, current, next, running);
+			return this.sessionService.appendEvents(sessionId, events, version) ? next : null;
+		}, () -> "The run '" + runId + "' could not be restarted on session '" + sessionId
+				+ "': the log kept changing");
+	}
+
+	/**
 	 * Appends the events to the session, but only while the turn still runs. A harness
 	 * that records its work step by step, the messages of a model round or a checkpoint
 	 * for example, writes each step with this method: <pre>{@code
@@ -244,7 +352,8 @@ public final class TurnService {
 	 * call.</li>
 	 * </ul>
 	 * @param sessionId the session
-	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param turn the turn: the status that {@link #start}, {@link #restart} or
+	 * {@link #resume} returned
 	 * @param events the events to append, oldest first. At least one, all of this
 	 * session, and none of the turn service's own {@code TURN.*} types
 	 * @throws TurnNoLongerRunsException if the turn no longer runs; nothing was written.
@@ -289,12 +398,14 @@ public final class TurnService {
 	 * }
 	 * }</pre>
 	 * @param sessionId the session
-	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param turn the turn: the status that {@link #start}, {@link #restart} or
+	 * {@link #resume} returned
 	 * @param stopReason why the turn ends: {@link StopReason#END_TURN} when the model
 	 * answered, {@link StopReason#ERROR} when the call failed,
 	 * {@link StopReason#CANCELLED} when the client stopped listening. Not
-	 * {@link StopReason#REQUIRES_ACTION} or {@link StopReason#INTERRUPTED}: those are
-	 * written by {@link #park} and {@link #interrupt}, with the event that goes with them
+	 * {@link StopReason#REQUIRES_ACTION}, {@link StopReason#INTERRUPTED} or
+	 * {@link StopReason#SUPERSEDED}: those are written by {@link #park},
+	 * {@link #interrupt} and {@link #restart}, with the event that goes with them
 	 * @return the new status: {@code IDLE} with this reason
 	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
 	 * nothing. It is an {@link IllegalStateException} that a retry cannot cure, so catch
@@ -302,8 +413,9 @@ public final class TurnService {
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
 	 * still runs, so the harness retries the call or leaves the turn to an
 	 * {@link #interrupt}
-	 * @throws IllegalArgumentException if the stop reason is one that {@link #park} or
-	 * {@link #interrupt} writes, whether the turn still runs or not; nothing is written
+	 * @throws IllegalArgumentException if the stop reason is one that {@link #park},
+	 * {@link #interrupt} or {@link #restart} writes, whether the turn still runs or not;
+	 * nothing is written
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason) {
 		return end(sessionId, turn, stopReason, TurnEventContributor.none());
@@ -328,16 +440,17 @@ public final class TurnService {
 	 * }
 	 * }</pre>
 	 * @param sessionId the session
-	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param turn the turn: the status that {@link #start}, {@link #restart} or
+	 * {@link #resume} returned
 	 * @param stopReason why the turn ends
 	 * @param contributor contributes the events to append before the status event
 	 * @return the new status: {@code IDLE} with this reason
 	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
 	 * nothing
 	 * @throws IllegalStateException if the write kept losing to other appends
-	 * @throws IllegalArgumentException if the stop reason is one that {@link #park} or
-	 * {@link #interrupt} writes, or if a contributed event is one of the turn's own types
-	 * or belongs to another session
+	 * @throws IllegalArgumentException if the stop reason is one that {@link #park},
+	 * {@link #interrupt} or {@link #restart} writes, or if a contributed event is one of
+	 * the turn's own types or belongs to another session
 	 * @since 0.12.0
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason, TurnEventContributor contributor) {
@@ -351,6 +464,8 @@ public final class TurnService {
 						+ "Without the question the session could neither start nor resume");
 		Assert.isTrue(stopReason != StopReason.INTERRUPTED,
 				"A turn does not end with INTERRUPTED: interrupt it instead, which records the request");
+		Assert.isTrue(stopReason != StopReason.SUPERSEDED,
+				"A turn does not end with SUPERSEDED: restart its run instead, which starts the turn that replaces it");
 		return writeStatus(sessionId, (version, current) -> {
 			if (!current.stillRuns(turn)) {
 				throw new TurnNoLongerRunsException(sessionId, turn, current);
@@ -422,7 +537,8 @@ public final class TurnService {
 	 * written and {@link TurnNoLongerRunsException} is thrown, so the caller learns that
 	 * the question was not recorded.
 	 * @param sessionId the session
-	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param turn the turn: the status that {@link #start}, {@link #restart} or
+	 * {@link #resume} returned
 	 * @param question what the turn waits on
 	 * @return the new status: parked
 	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
@@ -444,7 +560,8 @@ public final class TurnService {
 	 * When the turn no longer runs, the contributor is not called and
 	 * {@link TurnNoLongerRunsException} is thrown, as without a contributor.
 	 * @param sessionId the session
-	 * @param turn the turn: the status that {@link #start} or {@link #resume} returned
+	 * @param turn the turn: the status that {@link #start}, {@link #restart} or
+	 * {@link #resume} returned
 	 * @param question what the turn waits on
 	 * @param contributor contributes the events to append before the question event
 	 * @return the new status: parked
@@ -597,14 +714,14 @@ public final class TurnService {
 
 	/**
 	 * The run id of a turn handed to {@link #append}, {@link #end} or {@link #park}.
-	 * @throws IllegalArgumentException if the status is not one that {@link #start} or
-	 * {@link #resume} returned
+	 * @throws IllegalArgumentException if the status is not one that {@link #start},
+	 * {@link #restart} or {@link #resume} returned
 	 */
 	private static String runIdOf(TurnStatus turn) {
 		Assert.notNull(turn, "turn must not be null");
 		String runId = turn.runId();
 		Assert.isTrue(turn.isRunning() && turn.eventId() != null && runId != null,
-				"turn must be the RUNNING status that start or resume returned");
+				"turn must be the RUNNING status that start, restart or resume returned");
 		return runId;
 	}
 

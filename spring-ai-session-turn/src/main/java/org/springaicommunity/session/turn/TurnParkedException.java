@@ -19,11 +19,12 @@ package org.springaicommunity.session.turn;
 import org.springframework.util.Assert;
 
 /**
- * Thrown by {@link TurnService#start} when the session is parked on a question. A parked
- * session waits for an answer, and a new turn would leave the question open and its reply
- * unanswered in the log. The caller answers it with {@link TurnService#resume} instead,
- * with the person's decision or with one that says the person moved on, and runs its turn
- * as the resumed one. {@link TurnService#pendingQuestion} returns the question.
+ * Thrown by {@link TurnService#start} and {@link TurnService#restart} when the session is
+ * parked on a question. A parked session waits for an answer, and a new turn would leave
+ * the question open and its reply unanswered in the log. The caller answers it with
+ * {@link TurnService#resume} instead, with the person's decision or with one that says
+ * the person moved on, and runs its turn as the resumed one.
+ * {@link TurnService#pendingQuestion} returns the question.
  *
  * @author Christian Tzolov
  * @since 0.11.0

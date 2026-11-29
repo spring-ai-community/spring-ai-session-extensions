@@ -286,7 +286,8 @@ try {
     chatClient.prompt().user("...").advisors(SessionAdvisors.session(sessionId)).call().content();
 }
 catch (TurnInterruptedException ex) {
-    // ex.getStatus().stopReason() is INTERRUPTED
+    // ex.getStatus() says how the session stands: IDLE with INTERRUPTED after an interrupt,
+    // or RUNNING when a restart of the run replaced the turn
 }
 ```
 

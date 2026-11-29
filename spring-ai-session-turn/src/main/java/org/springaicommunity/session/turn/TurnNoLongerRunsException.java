@@ -16,14 +16,17 @@
 
 package org.springaicommunity.session.turn;
 
+import java.util.Objects;
+
 import org.springframework.util.Assert;
 
 /**
  * Thrown by {@link TurnService#end}, {@link TurnService#park} and
  * {@link TurnService#append} when the turn no longer runs: another writer ended it first,
- * an {@link TurnService#interrupt interrupt} for example. The call writes nothing and
- * does not call a {@link TurnEventContributor}, so it did not record the events the
- * harness wanted to write.
+ * an {@link TurnService#interrupt interrupt} for example, or a {@link TurnService#restart
+ * restart} of the run replaced it. The call writes nothing and does not call a
+ * {@link TurnEventContributor}, so it did not record the events the harness wanted to
+ * write.
  * <p>
  * Returning the status as it stands would not be enough to tell: a later turn may have
  * ended with the same stop reason, and the caller would take another turn's end for its
@@ -65,7 +68,7 @@ public class TurnNoLongerRunsException extends IllegalStateException {
 	 */
 	public TurnNoLongerRunsException(String sessionId, TurnStatus turn, TurnStatus status) {
 		super("The turn of session '" + sessionId + "' under run '" + turn.runId()
-				+ "' no longer runs, so this call wrote nothing; the session is " + describe(status));
+				+ "' no longer runs, so this call wrote nothing; the session is " + describe(turn, status));
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
 		this.sessionId = sessionId;
 		this.turn = turn;
@@ -79,7 +82,8 @@ public class TurnNoLongerRunsException extends IllegalStateException {
 
 	/**
 	 * Returns the turn the caller wanted to append to, end or park: the status that
-	 * {@link TurnService#start} or {@link TurnService#resume} returned for it.
+	 * {@link TurnService#start}, {@link TurnService#restart} or
+	 * {@link TurnService#resume} returned for it.
 	 */
 	public TurnStatus getTurn() {
 		return this.turn;
@@ -93,13 +97,15 @@ public class TurnNoLongerRunsException extends IllegalStateException {
 		return this.status;
 	}
 
-	private static String describe(TurnStatus status) {
+	private static String describe(TurnStatus turn, TurnStatus status) {
 		StringBuilder text = new StringBuilder(status.status().name());
 		if (status.stopReason() != null) {
 			text.append(" with ").append(status.stopReason());
 		}
 		if (status.isRunning()) {
-			text.append(" under run '").append(status.runId()).append("'");
+			// The run id alone would read as if the caller's turn still ran
+			text.append(Objects.equals(status.runId(), turn.runId()) ? ", a later turn of the same run"
+					: " under run '" + status.runId() + "'");
 		}
 		return text.toString();
 	}

@@ -244,6 +244,62 @@ abstract class AbstractTurnServiceContractTests {
 	}
 
 	@Test
+	void restartReplacesTheTurnOfItsRunThroughTheStore() {
+		String sessionId = newSession();
+		TurnStatus dead = this.turns.start(sessionId, "run-1");
+		this.turns.append(sessionId, dead, List.of(message(sessionId, new UserMessage("u1"))));
+
+		TurnStatus restarted = this.turns.restart(sessionId, "run-1");
+
+		// The two status events of the restart are read back in the order of the append
+		TurnStatus now = this.turns.status(sessionId);
+		assertThat(now.eventId()).isEqualTo(restarted.eventId());
+		assertThat(now.stillRuns(dead)).isFalse();
+
+		// The turn that replaced it goes on and ends as usual
+		this.turns.append(sessionId, restarted, List.of(message(sessionId, new AssistantMessage("a1"))));
+		this.turns.end(sessionId, restarted, StopReason.END_TURN);
+		assertThat(labels(this.repository.findEvents(sessionId, EventFilter.all()))).containsExactly("RUNNING", "u1",
+				"IDLE", "RUNNING", "a1", "IDLE");
+		assertThat(this.sessionService.getEvents(sessionId, ofType(TurnEventTypes.STATUS)))
+			.extracting(event -> TurnStatus.from(event).stopReason())
+			.containsExactly(null, StopReason.SUPERSEDED, null, StopReason.END_TURN);
+	}
+
+	@Test
+	void concurrentRestartsOfOneRunLeaveExactlyOneTurn() throws Exception {
+		String id = newSession();
+		this.turns.start(id, "run-1");
+		// Each restart can lose to each of the others once, which stays under the five
+		// attempts of a write
+		int numberOfThreads = 4;
+		ExecutorService executor = Executors.newFixedThreadPool(numberOfThreads);
+		try {
+			CountDownLatch start = new CountDownLatch(1);
+			List<Future<TurnStatus>> results = new ArrayList<>();
+			for (int i = 0; i < numberOfThreads; i++) {
+				results.add(executor.submit(() -> {
+					start.await();
+					return this.turns.restart(id, "run-1");
+				}));
+			}
+			start.countDown();
+			List<TurnStatus> restarted = new ArrayList<>();
+			for (Future<TurnStatus> result : results) {
+				restarted.add(result.get(30, TimeUnit.SECONDS));
+			}
+			// Every restart succeeded, and the turn of the last one is the one that runs
+			TurnStatus now = this.turns.status(id);
+			assertThat(restarted).filteredOn(now::stillRuns).hasSize(1);
+			assertThat(this.sessionService.getEvents(id, ofType(TurnEventTypes.STATUS)))
+				.hasSize(1 + 2 * numberOfThreads);
+		}
+		finally {
+			executor.shutdownNow();
+		}
+	}
+
+	@Test
 	void concurrentStartsOnOneSessionLeaveExactlyOneTurn() throws Exception {
 		String id = newSession();
 		int threads = 8;

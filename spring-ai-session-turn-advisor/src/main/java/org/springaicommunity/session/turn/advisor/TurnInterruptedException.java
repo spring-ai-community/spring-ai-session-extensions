@@ -32,7 +32,8 @@ import org.springaicommunity.session.turn.TurnStatus;
  *     chatClient.prompt().user("...").call().content();
  * }
  * catch (TurnInterruptedException ex) {
- *     // ex.getStatus().stopReason() says why the turn ended
+ *     // ex.getStatus() says how the session stands: idle with the reason the turn
+ *     // ended for, or running when a restart of the run replaced the turn
  * }
  * }</pre>
  *

@@ -23,10 +23,10 @@ import org.springframework.ai.session.SessionEvent;
 /**
  * Contributes a harness's own events to a turn transition, so that they are written in
  * the same version-checked append as the status events of {@link TurnService#start},
- * {@link TurnService#end}, {@link TurnService#park} or {@link TurnService#resume}: either
- * all of them are in the log or none. A harness that records its work in the log, the
- * last messages of a turn or a checkpoint to resume from, writes it with the transition
- * it belongs to: <pre>{@code
+ * {@link TurnService#restart}, {@link TurnService#end}, {@link TurnService#park} or
+ * {@link TurnService#resume}: either all of them are in the log or none. A harness that
+ * records its work in the log, the last messages of a turn or a checkpoint to resume
+ * from, writes it with the transition it belongs to: <pre>{@code
  * turns.end(sessionId, turn, StopReason.END_TURN,
  *         (current, next) -> List.of(lastReply, checkpoint));
  * }</pre>
@@ -39,9 +39,9 @@ import org.springframework.ai.session.SessionEvent;
  * have no side effects.</li>
  * <li>What it reads from the log is safe to decide on. An append that lands after the
  * version read makes the store refuse the write, and the attempt is repeated.</li>
- * <li>It is not called when the transition writes nothing. A {@code start} or a
- * {@code resume} that is refused throws as it does without a contributor. An {@code end}
- * or a {@code park} of a turn that no longer runs throws
+ * <li>It is not called when the transition writes nothing. A {@code start}, a
+ * {@code restart} or a {@code resume} that is refused throws as it does without a
+ * contributor. An {@code end} or a {@code park} of a turn that no longer runs throws
  * {@link TurnNoLongerRunsException}, as it does without a contributor, so the caller
  * learns that its events were not written.</li>
  * <li>An exception it throws leaves the log as it was and reaches the caller. A harness
