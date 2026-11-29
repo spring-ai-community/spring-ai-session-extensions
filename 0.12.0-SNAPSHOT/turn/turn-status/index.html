@@ -578,6 +578,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#starting-a-run-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting a run again
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Starting a run again">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-run-that-already-finished" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A run that already finished
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#going-on-with-the-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on with the work
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -860,6 +899,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#starting-a-run-again" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Starting a run again
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Starting a run again">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-run-that-already-finished" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A run that already finished
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#going-on-with-the-work" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Going on with the work
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-types" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1031,7 +1109,7 @@ When that turn no longer runs, because an interrupt ended it for example, <code>
 <tbody>
 <tr>
 <td><code>TURN.STATUS</code></td>
-<td>A turn starts, ends, parks or resumes</td>
+<td>A turn starts, ends, parks, resumes or is replaced by a restart</td>
 <td><code>status</code>, <code>runId</code>, <code>stopReason</code></td>
 </tr>
 <tr>
@@ -1094,10 +1172,15 @@ An idle session tells why its last turn ended:</p>
 <td>The turn is parked on a question and waits for an answer. A <code>TURN.QUESTION</code> event sits right before it.</td>
 <td><code>park</code></td>
 </tr>
+<tr>
+<td><code>SUPERSEDED</code></td>
+<td>A new turn of the same run replaced the turn. The <code>TURN.STATUS</code> event that starts the new turn follows right after it, so an idle session never has this reason.</td>
+<td><code>restart</code></td>
+</tr>
 </tbody>
 </table>
-<p><code>end</code> refuses <code>INTERRUPTED</code> and <code>REQUIRES_ACTION</code> with an <code>IllegalArgumentException</code>.
-Each of the two promises an event that only its own method writes.
+<p><code>end</code> refuses <code>INTERRUPTED</code>, <code>REQUIRES_ACTION</code> and <code>SUPERSEDED</code> with an <code>IllegalArgumentException</code>.
+Each of the three promises an event that only its own method writes.
 A session that is parked without a question could neither start nor resume.</p>
 <h2 id="what-each-method-does-in-each-state">What each method does in each state<a class="headerlink" href="#what-each-method-does-in-each-state" title="Permanent link">&para;</a></h2>
 <p>For the methods of the turn service, a session is in one of three states:</p>
@@ -1109,7 +1192,8 @@ A session that is parked without a question could neither start nor resume.</p>
 <pre class="mermaid"><code>stateDiagram-v2
     direction LR
     [*] --&gt; Idle
-    Idle --&gt; Running : start
+    Idle --&gt; Running : start, restart
+    Running --&gt; Running : restart
     Running --&gt; Idle : end, interrupt
     Running --&gt; Parked : park
     Parked --&gt; Running : resume</code></pre>
@@ -1127,6 +1211,12 @@ A session that is parked without a question could neither start nor resume.</p>
 <td><code>start</code></td>
 <td>Starts a turn.</td>
 <td>Throws <code>TurnInProgressException</code>.</td>
+<td>Throws <code>TurnParkedException</code>.</td>
+</tr>
+<tr>
+<td><code>restart</code></td>
+<td>Starts a turn.</td>
+<td>Replaces the turn, when it runs under the same run id. Otherwise throws <code>TurnInProgressException</code>.</td>
 <td>Throws <code>TurnParkedException</code>.</td>
 </tr>
 <tr>
@@ -1174,7 +1264,8 @@ The run id names the harness run that owns the turn: a request, a job, an agent 
 The session does not interpret it.</p>
 <ul>
 <li><strong><code>start</code> and <code>resume</code> take a run id.</strong> When you pass <code>null</code>, they generate a random UUID. The returned status carries the run id either way.</li>
-<li><strong><code>end</code> and <code>park</code> take the turn, not the run id.</strong> The turn is the status that <code>start</code> or <code>resume</code> returned. A run id may repeat, so only that status tells one turn from a later one under the same run id.</li>
+<li><strong><code>restart</code> requires a run id.</strong> It replaces a running turn only when that turn has the same run id. See <a href="#starting-a-run-again">starting a run again</a>.</li>
+<li><strong><code>end</code>, <code>park</code> and <code>append</code> take the turn, not the run id.</strong> The turn is the status that <code>start</code>, <code>restart</code> or <code>resume</code> returned. A run id may repeat, so only that status tells one turn from a later one under the same run id.</li>
 <li><strong><code>interrupt</code> takes no run id.</strong> It ends whatever turn runs, so a stop button does not need to know the owner.</li>
 <li><strong>A refused start names the owner.</strong> <code>TurnInProgressException.getRunId()</code> returns the run id of the turn that runs.</li>
 <li><strong>An idle session keeps the run id of its last turn</strong>, next to the stop reason.</li>
@@ -1218,7 +1309,7 @@ After five refused attempts it gives up with an <code>IllegalStateException</cod
 <h2 id="events-of-your-own-in-a-transition">Events of your own in a transition<a class="headerlink" href="#events-of-your-own-in-a-transition" title="Permanent link">&para;</a></h2>
 <p>A harness often has events of its own that belong to a transition: the last messages of a turn, the result of a run, a checkpoint to resume from.
 Written in a second append, they can be lost in a crash while the status is already in the log, or the other way round.</p>
-<p><code>start</code>, <code>end</code>, <code>park</code> and <code>resume</code> therefore take a <code>TurnEventContributor</code>.
+<p><code>start</code>, <code>restart</code>, <code>end</code>, <code>park</code> and <code>resume</code> therefore take a <code>TurnEventContributor</code>.
 The service calls it inside its write and appends what it returns together with its own events, in one version-checked append:</p>
 <div class="highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">,</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">        </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">List</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">lastReply</span><span class="p">,</span><span class="w"> </span><span class="n">checkpoint</span><span class="p">));</span>
@@ -1242,7 +1333,7 @@ The decision cannot be written against a log that has moved on: an append that l
 <p>The rules:</p>
 <ul>
 <li><strong>It is called once per attempt.</strong> A refused append is repeated after a fresh read, with the fresh status. The contributor must have no side effects.</li>
-<li><strong>It is not called when nothing is written.</strong> A refused <code>start</code> or <code>resume</code> throws before it. <code>end</code> and <code>park</code> write nothing when the turn no longer runs, and then throw <code>TurnNoLongerRunsException</code>: the work of a turn that another writer ended is not recorded, and the harness must learn of it.</li>
+<li><strong>It is not called when nothing is written.</strong> A refused <code>start</code>, <code>restart</code> or <code>resume</code> throws before it. <code>end</code> and <code>park</code> write nothing when the turn no longer runs, and then throw <code>TurnNoLongerRunsException</code>: the work of a turn that another writer ended is not recorded, and the harness must learn of it.</li>
 <li><strong>It can refuse.</strong> An exception from the contributor leaves the log as it was and reaches the caller. Use it for rules of your own, "only the run that parked may resume" for example.</li>
 <li><strong>The order is fixed.</strong> When a turn starts or resumes, the status event comes first and the contributed events follow. When it ends or parks, the contributed events come first and the status event is last. Everything a turn wrote sits between the status event that started it and the one that ended it.</li>
 <li><strong>Any type but the turn's own.</strong> Message events and events of your own types, all of the same session. A <code>TURN.*</code> event is refused with an <code>IllegalArgumentException</code>.</li>
@@ -1302,6 +1393,83 @@ When an interrupt ends the turn while the harness works on a step, and another t
 <li><strong>A repeat never writes twice, and does not report success.</strong> A call that failed without a known outcome, a store timeout for example, may have written its events. While the turn runs, the store refuses the known ids and the repeat fails with an <code>IllegalArgumentException</code>. Once the turn was ended, the repeat throws <code>TurnNoLongerRunsException</code>. Neither says that the step is missing: a harness that must know looks for the ids of its events in the log.</li>
 <li><strong>Parallel steps append together.</strong> Every append on the session competes for the same version, and a write that loses is repeated five times in all. More than five appends at the same moment can make one fail although the turn runs, so collect the events of parallel steps and append them in one call.</li>
 </ul>
+<h2 id="starting-a-run-again">Starting a run again<a class="headerlink" href="#starting-a-run-again" title="Permanent link">&para;</a></h2>
+<p>A harness can die during a turn.
+Nothing ends the turn then, so the session stays <code>RUNNING</code>.</p>
+<p>Often the caller retries the run: a queue redelivers the job, or a workflow engine repeats the activity.
+The retry comes with the same run id.
+<code>start</code> refuses it with <code>TurnInProgressException</code>, because the dead turn still holds the session.</p>
+<p>Use <code>restart</code> for such a retry:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">restart</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">);</span>
+</span></code></pre></div>
+<p><code>restart</code> works like <code>start</code>, with one difference: a turn that runs under the same run id is replaced by the new turn.</p>
+<table>
+<thead>
+<tr>
+<th>The session</th>
+<th><code>start</code></th>
+<th><code>restart</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No turn runs</td>
+<td>Starts a turn.</td>
+<td>Starts a turn.</td>
+</tr>
+<tr>
+<td>A turn runs under the same run id</td>
+<td>Throws <code>TurnInProgressException</code>.</td>
+<td>Replaces the turn.</td>
+</tr>
+<tr>
+<td>A turn runs under another run id</td>
+<td>Throws <code>TurnInProgressException</code>.</td>
+<td>Throws <code>TurnInProgressException</code>.</td>
+</tr>
+<tr>
+<td>Parked</td>
+<td>Throws <code>TurnParkedException</code>.</td>
+<td>Throws <code>TurnParkedException</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>To replace a turn, <code>restart</code> writes two status events in one append:</p>
+<ol>
+<li><code>IDLE</code> with <code>SUPERSEDED</code>, which ends the dead turn.</li>
+<li><code>RUNNING</code>, which starts the new turn.</li>
+</ol>
+<p>No other writer can get between the two, so the session is never idle in between.
+There is no <code>TURN.INTERRUPT</code> event, because nobody asked the turn to stop.</p>
+<p>What to know before you use it:</p>
+<ul>
+<li><strong>You decide that the earlier attempt is dead.</strong> The turn service cannot tell a dead harness from a slow one. If a second request under the same run id is a duplicate for you, call <code>start</code>, which refuses it.</li>
+<li><strong>An earlier attempt that is still alive learns of it at its next write.</strong> Its <code>append</code>, <code>end</code> or <code>park</code> throws <code>TurnNoLongerRunsException</code>, because its turn was replaced. It stops there. It does not call <code>restart</code>, or the two attempts would keep replacing each other.</li>
+<li><strong>Only writes through the turn service are refused.</strong> An earlier attempt that appends through the <code>SessionService</code> still writes to the log, as after an interrupt. See "No guard on the log" <a href="#what-it-does-not-do">below</a>.</li>
+<li><strong>Two restarts at the same moment both succeed.</strong> The turn of the later one stays. The other caller learns of it at its next write.</li>
+<li><strong>The run id is required.</strong> It tells <code>restart</code> which running turn it may replace.</li>
+</ul>
+<h3 id="a-run-that-already-finished">A run that already finished<a class="headerlink" href="#a-run-that-already-finished" title="Permanent link">&para;</a></h3>
+<p><code>restart</code> does not look at how the last turn ended.
+When no turn runs, it starts one, also when the last turn of the run ran to its end.</p>
+<p>This matters when your caller may repeat a finished run, a queue that lost the acknowledgement for example.
+Read the status first:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">last</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">status</span><span class="p">(</span><span class="n">sessionId</span><span class="p">);</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">last</span><span class="p">.</span><span class="na">isRunning</span><span class="p">()</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">runId</span><span class="p">.</span><span class="na">equals</span><span class="p">(</span><span class="n">last</span><span class="p">.</span><span class="na">runId</span><span class="p">())</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">last</span><span class="p">.</span><span class="na">stopReason</span><span class="p">()</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="k">return</span><span class="p">;</span><span class="w">                                       </span><span class="c1">// the run already finished: nothing to do again</span>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="p">}</span>
+</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">restart</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">);</span>
+</span></code></pre></div>
+<h3 id="going-on-with-the-work">Going on with the work<a class="headerlink" href="#going-on-with-the-work" title="Permanent link">&para;</a></h3>
+<p><code>restart</code> gives the retry the turn, and no more.
+How the work goes on is up to the harness: from the tail of the log, or from a position it recorded.</p>
+<p>With a <a href="#events-of-your-own-in-a-transition">contributor</a> the harness can record that it takes up the work of a dead attempt.
+<code>current</code> is <code>RUNNING</code> when a turn is replaced:</p>
+<div class="highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">restart</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">,</span><span class="w"> </span><span class="p">(</span><span class="n">current</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">)</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">    </span><span class="kt">boolean</span><span class="w"> </span><span class="n">replaces</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">current</span><span class="p">.</span><span class="na">isRunning</span><span class="p">();</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">List</span><span class="p">.</span><span class="na">of</span><span class="p">(</span><span class="n">attemptEvent</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">next</span><span class="p">.</span><span class="na">eventId</span><span class="p">(),</span><span class="w"> </span><span class="n">replaces</span><span class="p">));</span><span class="w">   </span><span class="c1">// an event of your own</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="p">});</span>
+</span></code></pre></div>
 <h2 id="the-types">The types<a class="headerlink" href="#the-types" title="Permanent link">&para;</a></h2>
 <pre class="mermaid"><code>classDiagram
     direction LR
@@ -1309,6 +1477,7 @@ When an interrupt ends the turn while the harness works on a step, and another t
         +TurnService(SessionService)
         +status(sessionId) TurnStatus
         +start(sessionId, runId) TurnStatus
+        +restart(sessionId, runId) TurnStatus
         +end(sessionId, turn, StopReason) TurnStatus
         +interrupt(sessionId, reason) TurnStatus
         +append(sessionId, turn, events)
@@ -1344,6 +1513,7 @@ When an interrupt ends the turn while the harness works on a step, and another t
         INTERRUPTED
         CANCELLED
         REQUIRES_ACTION
+        SUPERSEDED
     }
     class Question {
         &lt;&lt;record&gt;&gt;
@@ -1375,7 +1545,7 @@ When an interrupt ends the turn while the harness works on a step, and another t
     TurnStatus --&gt; StopReason
     Answer ..&gt; Question : answers
     ToolConfirmationQuestion ..&gt; Question : converts to</code></pre>
-<p><code>SessionService</code> is Spring AI's interface. <code>start</code>, <code>end</code>, <code>park</code> and <code>resume</code> each have a second form that takes a <code>TurnEventContributor</code> as its last argument; the diagram shows the short forms. <code>TurnEventTypes</code> holds the four event types, and <code>SessionStatusEvents</code> and <code>QuestionEvents</code> build and read the events. The diagram leaves those helpers out.</p>
+<p><code>SessionService</code> is Spring AI's interface. <code>start</code>, <code>restart</code>, <code>end</code>, <code>park</code> and <code>resume</code> each have a second form that takes a <code>TurnEventContributor</code> as its last argument; the diagram shows the short forms. <code>TurnEventTypes</code> holds the four event types, and <code>SessionStatusEvents</code> and <code>QuestionEvents</code> build and read the events. The diagram leaves those helpers out.</p>
 <h2 id="a-turn-that-waits-for-a-person">A turn that waits for a person<a class="headerlink" href="#a-turn-that-waits-for-a-person" title="Permanent link">&para;</a></h2>
 <p>A turn can stop to ask a person something and go on later with the answer, on any instance, after any delay.
 The built-in kind of question is a tool confirmation: a tool call that needs a person's decision.
@@ -1412,7 +1582,7 @@ The answer is Spring AI's <code>ToolCallDecisions</code>.</p>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>No guard on the log.</strong> An append through the <code>SessionService</code> never needs a running turn. A harness that does not call <code>start</code> still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses <a href="#appending-within-a-turn"><code>append</code></a>.</li>
-<li><strong>No lease.</strong> A turn whose harness died stays <code>RUNNING</code> until someone calls <code>interrupt</code>, which ends it. A later version can add a lease that lets the next start take over a turn that ran too long.</li>
+<li><strong>No lease.</strong> A turn whose harness died stays <code>RUNNING</code> until someone calls <code>interrupt</code>, which ends it, or until its run is <a href="#starting-a-run-again">started again</a>. A later version can add a lease that lets another run take over a turn that ran too long.</li>
 <li><strong>One answer per question.</strong> The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.</li>
 <li><strong>No stop by itself.</strong> An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own <code>append</code> or <code>end</code> throws <code>TurnNoLongerRunsException</code>. Check with <code>turns.status(sessionId).stillRuns(turn)</code>. The <a href="../chat-client/#interrupting-a-running-call"><code>ChatClient</code> binding</a> does this check for you.</li>
 <li><strong>No transaction around it.</strong> Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.</li>
