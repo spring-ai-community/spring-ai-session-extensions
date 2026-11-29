@@ -21,6 +21,7 @@ It uses only the public extension points of the session: event types of its own,
 | **Session Turn Advisor** | `spring-ai-session-turn-advisor` | The `ChatClient` binding of the turn. The `TurnStatusAdvisor` runs every call as a turn, parks a turn whose tool call waits for a person's confirmation, and resumes it from the decisions. The `TurnInterruptAdvisor` stops the tool loop of an interrupted call. `TurnAdvisors` builds the whole advisor chain. |
 | **Session Kafka** | `spring-ai-session-kafka` | A `SessionRepository` that keeps sessions in Kafka, for teams that already run Kafka and want agent memory there, with no extra database. Each session has one owner that handles its calls one at a time, and the state is backed by compacted topics. It passes the Spring AI session repository contract tests. |
 | **Session Redis** | `spring-ai-session-redis` | A `SessionRepository` that keeps sessions in Redis, for teams that already run Redis and want agent memory there, with no extra database. Each session is one key, and every write to it is atomic, so a session lives on one shard. It passes the Spring AI session repository contract tests. |
+| **Session Redis Starter** | `spring-ai-starter-model-session-redis` | The Spring Boot starter for the Redis store: it auto-configures the repository on Boot's Redis connection, the `SessionService` on it, and a scheduled sweep of expired sessions. The auto-configuration alone is `spring-ai-autoconfigure-model-session-redis`. |
 | **BOM** | `spring-ai-session-extensions-bom` | Bill of Materials for the module versions. |
 
 Stores beyond the ones in Spring AI go into [`session-repositories`](session-repositories/README.md).
@@ -65,6 +66,7 @@ Then add the modules you use:
 | [The turn service](docs/turn/turn-status.md) in a harness of your own | `spring-ai-session-turn` | Spring AI's `spring-ai-session` |
 | [The Kafka session store](docs/session-repositories/kafka.md) | `spring-ai-session-kafka` | Spring AI's `spring-ai-session`, Spring for Apache Kafka and Kafka Streams |
 | [The Redis session store](docs/session-repositories/redis.md) | `spring-ai-session-redis` | Spring AI's `spring-ai-session` and Spring Data Redis; add a driver, `lettuce-core` or `jedis` |
+| [The Redis session store in Spring Boot](docs/session-repositories/redis.md#spring-boot) | `spring-ai-starter-model-session-redis` | The Redis store, its auto-configuration, Spring AI's session auto-configuration and `spring-ai-session-advisor`, and Boot's `spring-boot-starter-data-redis` |
 
 The BOM sets the versions of this project's modules only.
 Spring AI comes from its own BOM, `spring-ai-bom`, in version 2.1.0 or later.

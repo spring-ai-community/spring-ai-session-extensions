@@ -81,6 +81,8 @@
 		<module>spring-ai-session-turn-advisor</module>
 		<module>session-repositories/spring-ai-session-kafka</module>
 		<module>session-repositories/spring-ai-session-redis</module>
+		<module>auto-configurations/models/session/spring-ai-autoconfigure-model-session-redis</module>
+		<module>starters/spring-ai-starter-model-session-redis</module>
 		<module>spring-ai-session-extensions-bom</module>
 	</modules>
 
@@ -122,6 +124,16 @@
 			<dependency>
 				<groupId>org.springaicommunity</groupId>
 				<artifactId>spring-ai-session-redis</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.springaicommunity</groupId>
+				<artifactId>spring-ai-autoconfigure-model-session-redis</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.springaicommunity</groupId>
+				<artifactId>spring-ai-starter-model-session-redis</artifactId>
 				<version>${project.version}</version>
 			</dependency>
 		</dependencies>

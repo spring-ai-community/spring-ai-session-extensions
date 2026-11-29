@@ -6,7 +6,7 @@ It lets a team that already runs Redis keep agent memory there, with no extra da
 
 !!! note
     Experimental, tested on a single standalone Redis 7.4 container.
-    Redis Cluster and Sentinel testing, production hardening and the Boot starter are still to come.
+    Redis Cluster and Sentinel testing and production hardening are still to come.
     The data layout is not versioned yet, so data written by one 0.x release may not be readable by the next.
 
 ## How it works
@@ -126,6 +126,31 @@ It must read from the primary: a replica lags behind, so the builder rejects a L
 
 Call `deleteExpiredSessions(Instant.now())` on a schedule to delete expired sessions with their logs and index entries.
 
+### Spring Boot
+
+With `spring-ai-starter-model-session-redis`, Boot creates the repository on its Redis connection factory, from `spring.data.redis.*`, and the `SessionService` on it.
+The repository backs off when the application defines a `SessionRepository` of its own, and it needs a single `RedisConnectionFactory` bean.
+
+```xml
+<dependency>
+    <groupId>org.springaicommunity</groupId>
+    <artifactId>spring-ai-starter-model-session-redis</artifactId>
+</dependency>
+```
+
+| Property | Default | Meaning |
+|---|---|---|
+| `spring.ai.session.repository.redis.key-prefix` | `ai:session:` | The prefix of every key |
+| `spring.ai.session.repository.redis.indexed-attributes` | none | The metadata keys indexed besides the principal name |
+| `spring.ai.session.repository.redis.native-ttl-grace` | `30d` | How long after its expiry Redis removes a session the sweep hasn't deleted; `0` for no native TTL |
+| `spring.ai.session.repository.redis.cleanup.enabled` | `true` | Whether to call `deleteExpiredSessions` on a schedule |
+| `spring.ai.session.repository.redis.cleanup.interval` | `1h` | The time between two sweeps |
+
+The sweep runs on a thread of its own in every instance; a sweep is safe to run from several instances at once.
+A failed sweep is logged and the next one runs as planned.
+Startup fails if `native-ttl-grace` isn't longer than `cleanup.interval`, unless it is `0`.
+The session's time to live and the other service settings stay under `spring.ai.session.*`, as for the JDBC store.
+
 ### Native TTL
 
 A session that expires also gets a Redis TTL, at its expiry plus `nativeTtlGrace`.
@@ -162,7 +187,7 @@ When Redis removes a session this way, its index and expiry entries stay, and re
 - Redis 7 or later, or a compatible server such as Valkey; no modules are needed.
 - `maxmemory-policy noeviction`, or Redis may evict live sessions. When Redis is out of memory, new writes fail, but `delete` and the expiry sweep still run.
 - AOF persistence (`appendonly yes`) if losing the last second of conversations on a restart matters.
-- A scheduled call to `deleteExpiredSessions`, from any one instance.
+- A scheduled call to `deleteExpiredSessions`, from any one instance; the [Boot starter](#spring-boot) schedules it.
 - With Redis ACLs, a user allowed to run `EVAL`, `EVALSHA`, `EXISTS`, `UNLINK` and the hash and sorted set commands, for example `+@scripting +@hash +@sortedset +exists +unlink`. A script stopped halfway by a missing permission is not rolled back.
 
 The store's keys are internal; nothing else should write to them.
@@ -199,4 +224,3 @@ They don't cover Redis Cluster, Sentinel, failover or production latency.
 - Bounded reads for filters other than the active view, and a native `searchEvents`.
 - Removing stale index and expiry entries.
 - A versioning policy for the data layout.
-- A Boot starter.
