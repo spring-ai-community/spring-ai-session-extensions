@@ -640,10 +640,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#interrupting-a-running-call" class="md-nav__link">
+  <a href="#stopping-a-running-call" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Interrupting a running call
+        Stopping a running call
       
     </span>
   </a>
@@ -928,10 +928,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#interrupting-a-running-call" class="md-nav__link">
+  <a href="#stopping-a-running-call" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Interrupting a running call
+        Stopping a running call
       
     </span>
   </a>
@@ -1088,7 +1088,7 @@ Tools passed to a single call must be passed again with the decisions.</p>
 </tr>
 <tr>
 <td><code>session_turn_id</code> (<code>TURN_ID_CONTEXT_KEY</code>)</td>
-<td>The id of the turn. The advisor sets it on the request it forwards, for the interrupt check. You do not set it.</td>
+<td>The id of the turn. The advisor sets it on the request it forwards, for the stop check. You do not set it.</td>
 </tr>
 </tbody>
 </table>
@@ -1125,7 +1125,7 @@ It adds one advisor in front of them and one behind them, and leaves them as the
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 536" width="700" class="turn-advisors" role="img" aria-labelledby="turn-advisors-title turn-advisors-desc" font-family="'Open Sans', 'Helvetica Neue', Arial, sans-serif" fill="currentColor">
 <defs><marker id="turn-advisors-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" fill-opacity="0.6"/></marker></defs>
 <title id="turn-advisors-title">Turns in the ChatClient</title>
-<desc id="turn-advisors-desc">The advisor chain of a ChatClient with the TurnStatusAdvisor of this project in front of the Spring AI session advisors and its TurnInterruptAdvisor behind them. TurnStatusAdvisor runs once per call: it starts, parks, resumes and ends the turn through the TurnService, which writes TURN events through the SessionService. SessionTurnAdvisor runs once per call: it creates the session and compacts it. ToolCallingAdvisor runs the loop and the tools through the ToolCallingManager, and pauses on a tool call that needs a confirmation; for each tool round the rest of the chain runs again. SessionMemoryAdvisor stores the messages and builds the prompt on every round. TurnInterruptAdvisor of this project checks on every round that the turn still runs, and stops the loop after an interrupt. ChatModelCallAdvisor, the last advisor, calls the chat model. The Spring AI advisors are unchanged.</desc>
+<desc id="turn-advisors-desc">The advisor chain of a ChatClient with the TurnStatusAdvisor of this project in front of the Spring AI session advisors and its TurnStopAdvisor behind them. TurnStatusAdvisor runs once per call: it starts, parks, resumes and ends the turn through the TurnService, which writes TURN events through the SessionService. SessionTurnAdvisor runs once per call: it creates the session and compacts it. ToolCallingAdvisor runs the loop and the tools through the ToolCallingManager, and pauses on a tool call that needs a confirmation; for each tool round the rest of the chain runs again. SessionMemoryAdvisor stores the messages and builds the prompt on every round. TurnStopAdvisor of this project checks on every round that the turn still runs, and ends the loop after a stop. ChatModelCallAdvisor, the last advisor, calls the chat model. The Spring AI advisors are unchanged.</desc>
 <text x="350" y="30" text-anchor="middle" font-size="20" font-weight="700">Turns in the <tspan fill="#6DB33F">ChatClient</tspan></text>
 <rect x="8" y="50" width="684" height="410" rx="12" fill="#6DB33F" fill-opacity="0.05" stroke="#6DB33F" stroke-width="1.8" stroke-dasharray="7 5"/>
 <text x="24" y="72" text-anchor="start" font-size="13.5" font-weight="700" fill="#6DB33F">The advisor chain of a ChatClient</text>
@@ -1134,7 +1134,7 @@ It adds one advisor in front of them and one behind them, and leaves them as the
 <rect x="56" y="164" width="330" height="46" rx="8" fill="#6DB33F" fill-opacity="0.14" stroke="#6DB33F" stroke-width="1.2"/><text x="221" y="184" text-anchor="middle" font-size="13" font-weight="600">SessionTurnAdvisor</text><text x="221" y="201" text-anchor="middle" font-size="11" fill-opacity="0.75">once per call: creates the session, compacts</text><text x="378" y="180" text-anchor="end" font-size="10" fill-opacity="0.6">+200</text>
 <rect x="56" y="222" width="330" height="46" rx="8" fill="#6DB33F"/><text x="221" y="242" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">ToolCallingAdvisor</text><text x="221" y="259" text-anchor="middle" font-size="11" fill="#fff">the loop: runs tools, pauses on a confirmation</text><text x="378" y="238" text-anchor="end" font-size="10" fill="#fff" fill-opacity="0.85">+300</text>
 <rect x="56" y="280" width="330" height="46" rx="8" fill="#6DB33F" fill-opacity="0.14" stroke="#6DB33F" stroke-width="1.2"/><text x="221" y="300" text-anchor="middle" font-size="13" font-weight="600">SessionMemoryAdvisor</text><text x="221" y="317" text-anchor="middle" font-size="11" fill-opacity="0.75">every round: stores the messages, builds the prompt</text><text x="378" y="296" text-anchor="end" font-size="10" fill-opacity="0.6">+1000</text>
-<rect x="56" y="338" width="330" height="46" rx="8" fill="#3F7DE0" fill-opacity="0.14" stroke="#3F7DE0" stroke-width="1.2"/><text x="221" y="358" text-anchor="middle" font-size="13" font-weight="700" fill="#3F7DE0">TurnInterruptAdvisor</text><text x="221" y="375" text-anchor="middle" font-size="11" fill-opacity="0.75">every round: stops the loop after an interrupt</text><text x="378" y="354" text-anchor="end" font-size="10" fill-opacity="0.6">+1100</text>
+<rect x="56" y="338" width="330" height="46" rx="8" fill="#3F7DE0" fill-opacity="0.14" stroke="#3F7DE0" stroke-width="1.2"/><text x="221" y="358" text-anchor="middle" font-size="13" font-weight="700" fill="#3F7DE0">TurnStopAdvisor</text><text x="221" y="375" text-anchor="middle" font-size="11" fill-opacity="0.75">every round: ends the loop after a stop</text><text x="378" y="354" text-anchor="end" font-size="10" fill-opacity="0.6">+1100</text>
 <rect x="56" y="396" width="330" height="46" rx="8" fill="#6DB33F"/><text x="221" y="416" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">ChatModelCallAdvisor</text><text x="221" y="433" text-anchor="middle" font-size="11" fill="#fff">calls the model</text><text x="378" y="412" text-anchor="end" font-size="10" fill="#fff" fill-opacity="0.85">last</text>
 <path d="M221 153 L221 162" fill="none" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.6" marker-end="url(#turn-advisors-arrow)"/>
 <path d="M221 211 L221 220" fill="none" stroke="currentColor" stroke-opacity="0.6" stroke-width="1.6" marker-end="url(#turn-advisors-arrow)"/>
@@ -1161,7 +1161,7 @@ It adds one advisor in front of them and one behind them, and leaves them as the
 
 <p>A lower order runs further out.
 The <code>ToolCallingAdvisor</code> runs the advisors after it again for each tool round, so the <code>SessionMemoryAdvisor</code> stores every round.
-The <code>TurnInterruptAdvisor</code> runs on every round too, before the model is called.
+The <code>TurnStopAdvisor</code> runs on every round too, before the model is called.
 The <code>TurnStatusAdvisor</code> and the <code>SessionTurnAdvisor</code> run once per call.
 So the <code>TurnStatusAdvisor</code> sees the whole call, and it sees the response after the Spring AI advisors stored it.</p>
 <p>The <code>TurnStatusAdvisor</code> does three things the Spring AI advisors do not:</p>
@@ -1254,7 +1254,7 @@ A model that sends no tool call ids gets position keys (<code>#0</code>, <code>#
 So an allowed call runs at most once, and a failure never runs it a second time.</p>
 <ul>
 <li><strong>The run of the allowed calls fails.</strong> The turn ends with <code>ERROR</code>. Every call of the reply gets the result "No result was recorded for this tool call.", so the log keeps no call without a result.</li>
-<li><strong>The instance dies during the resume.</strong> The turn stays <code>RUNNING</code>, and another resume is refused. A tool may have run without its result in the log. Free the session with <code>TurnService.interrupt</code>. On the next call, Spring AI's turn advisor gives the calls without a result the same "No result was recorded" result.</li>
+<li><strong>The instance dies during the resume.</strong> The turn stays <code>RUNNING</code>, and another resume is refused. A tool may have run without its result in the log. Free the session with <code>TurnService.stop</code>. On the next call, Spring AI's turn advisor gives the calls without a result the same "No result was recorded" result.</li>
 </ul>
 <h2 id="what-the-turnstatusadvisor-decides-on-each-call">What the <code>TurnStatusAdvisor</code> decides on each call<a class="headerlink" href="#what-the-turnstatusadvisor-decides-on-each-call" title="Permanent link">&para;</a></h2>
 <pre class="mermaid"><code>flowchart TD
@@ -1322,27 +1322,27 @@ The person did not decide, so the advisor closes the question before the text go
 <li><strong>The session waits on the tool confirmation of its newest reply.</strong> The advisor stores a denial for each open tool call, with the text of <code>TurnStatusAdvisor.ABANDONED_DENY_MESSAGE</code>. The log then says the calls were denied, not that they have no result.</li>
 <li><strong>The session waits on a question of another kind, or the log changed since it parked.</strong> The question gets an empty answer, and no tool runs.</li>
 </ul>
-<h2 id="interrupting-a-running-call">Interrupting a running call<a class="headerlink" href="#interrupting-a-running-call" title="Permanent link">&para;</a></h2>
-<p><code>TurnService.interrupt(sessionId, reason)</code> ends the running turn at once, from a stop button or another instance.
+<h2 id="stopping-a-running-call">Stopping a running call<a class="headerlink" href="#stopping-a-running-call" title="Permanent link">&para;</a></h2>
+<p><code>TurnService.stop(sessionId, reason)</code> ends the running turn at once, from a stop button or another instance.
 The session is then free for the next turn.</p>
-<p>The interrupted call must stop too.
+<p>The call that ran the turn must stop too.
 Otherwise its tool loop goes on, and its messages land in between those of the next turn.
-The <code>TurnInterruptAdvisor</code> stops it.
-Before each model round it checks that the call's turn still runs, and throws <code>TurnInterruptedException</code> when it does not.
+The <code>TurnStopAdvisor</code> stops it.
+Before each model round it checks that the call's turn still runs, and throws <code>TurnStoppedException</code> when it does not.
 The rounds that already ran stay in the log, with their tool results.</p>
 <div class="highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">try</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">    </span><span class="n">chatClient</span><span class="p">.</span><span class="na">prompt</span><span class="p">().</span><span class="na">user</span><span class="p">(</span><span class="s">"..."</span><span class="p">).</span><span class="na">advisors</span><span class="p">(</span><span class="n">SessionAdvisors</span><span class="p">.</span><span class="na">session</span><span class="p">(</span><span class="n">sessionId</span><span class="p">)).</span><span class="na">call</span><span class="p">().</span><span class="na">content</span><span class="p">();</span>
 </span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="p">}</span>
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnInterruptedException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="c1">// ex.getStatus() says how the session stands: IDLE with INTERRUPTED after an interrupt,</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnStoppedException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="c1">// ex.getStatus() says how the session stands: IDLE with STOPPED after a stop,</span>
 </span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span><span class="c1">// or RUNNING when a restart of the run replaced the turn</span>
 </span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>With <code>stream()</code> the exception is the error signal of the <code>Flux</code>.
-The failed call does not change the status: it stays as the interrupt left it.
+The failed call does not change the status: it stays as the stop left it.
 The check is one indexed read per model round.
 A tool that already runs is not stopped: the loop stops before the next model round.
-<code>TurnAdvisors</code> adds the advisor by default, and <code>interruptible(false)</code> leaves it out.</p>
+<code>TurnAdvisors</code> adds the advisor by default, and <code>stoppable(false)</code> leaves it out.</p>
 <h2 id="configuring-the-advisors">Configuring the advisors<a class="headerlink" href="#configuring-the-advisors" title="Permanent link">&para;</a></h2>
 <p><code>TurnAdvisors</code> builds the whole chain at the right orders.
 The settings the advisors share are set once, so they cannot differ.</p>
@@ -1374,8 +1374,8 @@ The settings the advisors share are set once, so they cannot differ.</p>
 <td>The scheduler for the session calls of a streamed call, for every advisor.</td>
 </tr>
 <tr>
-<td><code>interruptible(false)</code></td>
-<td>Leaves the <code>TurnInterruptAdvisor</code> out.</td>
+<td><code>stoppable(false)</code></td>
+<td>Leaves the <code>TurnStopAdvisor</code> out.</td>
 </tr>
 <tr>
 <td><code>sessionAdvisors(session -&gt; ...)</code></td>
@@ -1383,7 +1383,7 @@ The settings the advisors share are set once, so they cannot differ.</p>
 </tr>
 </tbody>
 </table>
-<p>You can also build the three parts yourself, with <code>TurnStatusAdvisor.builder</code>, <code>SessionAdvisors.builder</code> and <code>TurnInterruptAdvisor.builder</code>.</p>
+<p>You can also build the three parts yourself, with <code>TurnStatusAdvisor.builder</code>, <code>SessionAdvisors.builder</code> and <code>TurnStopAdvisor.builder</code>.</p>
 <h2 id="streaming">Streaming<a class="headerlink" href="#streaming" title="Permanent link">&para;</a></h2>
 <p>A streamed call works the same way.
 A streamed pause ends on a last chunk that names the calls awaiting a decision, and the advisor parks the turn when the stream completes.

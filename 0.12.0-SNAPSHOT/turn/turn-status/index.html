@@ -710,6 +710,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#upgrading-from-0110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading from 0.11.0
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1092,6 +1103,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#upgrading-from-0110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading from 0.11.0
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1166,7 +1188,7 @@
 <p>This solves three problems that a plain conversation log has:</p>
 <ul>
 <li><strong>Two harnesses can run one session at the same time.</strong> Two instances, or two browser tabs, append their messages in between each other's. With a turn status, the second one is refused.</li>
-<li><strong>A running turn cannot be stopped from elsewhere.</strong> A stop button on another instance has nothing to write to. With a turn status, it records an interrupt that the running harness reads.</li>
+<li><strong>A running turn cannot be stopped from elsewhere.</strong> A stop button on another instance has nothing to write to. With a turn status, it records a stop that the running harness reads.</li>
 <li><strong>A turn that waits for a person is lost on a restart.</strong> A tool call that needs a confirmation pauses the turn, and the pause lives only in memory. With a turn status, the question is in the log, and any instance can resume the turn with the answer.</li>
 </ul>
 <p>The module works with any Spring AI session store, because it uses only what every store has: events of its own type, a read by type, and a version-checked append.</p>
@@ -1196,7 +1218,7 @@
 </span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">    </span><span class="n">turns</span><span class="p">.</span><span class="na">end</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">turn</span><span class="p">,</span><span class="w"> </span><span class="n">StopReason</span><span class="p">.</span><span class="na">END_TURN</span><span class="p">);</span>
 </span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="p">}</span>
 </span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">TurnNoLongerRunsException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="w">    </span><span class="c1">// another writer ended the turn first, an interrupt for example: nothing is left to end</span>
+</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="w">    </span><span class="c1">// another writer ended the turn first, a stop for example: nothing is left to end</span>
 </span><span id="__span-1-20"><a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="p">}</span>
 </span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="n">RuntimeException</span><span class="w"> </span><span class="n">ex</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="w">    </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
@@ -1212,10 +1234,10 @@
 A refused start writes nothing and owns no turn.
 That is why it stays outside the second <code>try</code>: there is no turn to end.</p>
 <p><code>end</code> ends only the turn the caller holds.
-When that turn no longer runs, because an interrupt ended it for example, <code>end</code> writes nothing and throws <code>TurnNoLongerRunsException</code>, which carries the status as it stands.</p>
+When that turn no longer runs, because a stop ended it for example, <code>end</code> writes nothing and throws <code>TurnNoLongerRunsException</code>, which carries the status as it stands.</p>
 <p>From anywhere else, a UI or another instance:</p>
-<div class="highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">turns</span><span class="p">.</span><span class="na">status</span><span class="p">(</span><span class="n">sessionId</span><span class="p">);</span><span class="w">                          </span><span class="c1">// RUNNING under run-7, or IDLE with a stop reason</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">turns</span><span class="p">.</span><span class="na">interrupt</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="s">"user pressed stop"</span><span class="p">);</span><span class="w">  </span><span class="c1">// ends the running turn</span>
+<div class="highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">turns</span><span class="p">.</span><span class="na">status</span><span class="p">(</span><span class="n">sessionId</span><span class="p">);</span><span class="w">                     </span><span class="c1">// RUNNING under run-7, or IDLE with a stop reason</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">turns</span><span class="p">.</span><span class="na">stop</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="s">"user pressed stop"</span><span class="p">);</span><span class="w">  </span><span class="c1">// ends the running turn</span>
 </span></code></pre></div>
 <p><code>TurnService</code> keeps no state. It reads and writes through the <code>SessionService</code>, so you can create one per call or keep one.</p>
 <p>For a harness that writes its work to the log step by step, with a pause for a person and a retry after the harness died, see <a href="#a-harness-that-writes-its-own-steps">a harness that writes its own steps</a>.</p>
@@ -1236,7 +1258,7 @@ When that turn no longer runs, because an interrupt ended it for example, <code>
 <td><code>status</code>, <code>runId</code>, <code>stopReason</code></td>
 </tr>
 <tr>
-<td><code>TURN.INTERRUPT</code></td>
+<td><code>TURN.STOP</code></td>
 <td>Someone asks the running turn to stop</td>
 <td><code>reason</code></td>
 </tr>
@@ -1282,13 +1304,13 @@ An idle session tells why its last turn ended:</p>
 </tr>
 <tr>
 <td><code>CANCELLED</code></td>
-<td>The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no <code>TURN.INTERRUPT</code> event.</td>
+<td>The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no <code>TURN.STOP</code> event.</td>
 <td><code>end</code></td>
 </tr>
 <tr>
-<td><code>INTERRUPTED</code></td>
-<td>Someone called <code>interrupt</code>. A <code>TURN.INTERRUPT</code> event sits right before it.</td>
-<td><code>interrupt</code></td>
+<td><code>STOPPED</code></td>
+<td>Someone called <code>stop</code>. A <code>TURN.STOP</code> event sits right before it.</td>
+<td><code>stop</code></td>
 </tr>
 <tr>
 <td><code>REQUIRES_ACTION</code></td>
@@ -1302,7 +1324,7 @@ An idle session tells why its last turn ended:</p>
 </tr>
 </tbody>
 </table>
-<p><code>end</code> refuses <code>INTERRUPTED</code>, <code>REQUIRES_ACTION</code> and <code>SUPERSEDED</code> with an <code>IllegalArgumentException</code>.
+<p><code>end</code> refuses <code>STOPPED</code>, <code>REQUIRES_ACTION</code> and <code>SUPERSEDED</code> with an <code>IllegalArgumentException</code>.
 Each of the three promises an event that only its own method writes.
 A session that is parked without a question could neither start nor resume.</p>
 <h2 id="what-each-method-does-in-each-state">What each method does in each state<a class="headerlink" href="#what-each-method-does-in-each-state" title="Permanent link">&para;</a></h2>
@@ -1317,7 +1339,7 @@ A session that is parked without a question could neither start nor resume.</p>
     [*] --&gt; Idle
     Idle --&gt; Running : start, restart
     Running --&gt; Running : restart
-    Running --&gt; Idle : end, interrupt
+    Running --&gt; Idle : end, stop
     Running --&gt; Parked : park
     Parked --&gt; Running : resume</code></pre>
 <table>
@@ -1361,9 +1383,9 @@ A session that is parked without a question could neither start nor resume.</p>
 <td>Throws <code>TurnNoLongerRunsException</code>.</td>
 </tr>
 <tr>
-<td><code>interrupt</code></td>
+<td><code>stop</code></td>
 <td>Records the request.</td>
-<td>Records the request and ends the turn with <code>INTERRUPTED</code>.</td>
+<td>Records the request and ends the turn with <code>STOPPED</code>.</td>
 <td>Records the request. The question stays open.</td>
 </tr>
 <tr>
@@ -1379,7 +1401,7 @@ A session that is parked without a question could neither start nor resume.</p>
 <p>Two rules of the parked state are easy to miss:</p>
 <ul>
 <li><strong><code>start</code> refuses a parked session.</strong> A new turn would leave the question open. Resume the session instead.</li>
-<li><strong><code>interrupt</code> does not close a question.</strong> A parked session has no turn to stop, so the session stays parked. To close the question, resume with an answer that says the person moved on.</li>
+<li><strong><code>stop</code> does not close a question.</strong> A parked session has no turn to stop, so the session stays parked. To close the question, resume with an answer that says the person moved on.</li>
 </ul>
 <h2 id="the-run-id">The run id<a class="headerlink" href="#the-run-id" title="Permanent link">&para;</a></h2>
 <p>Every turn runs under a run id.
@@ -1389,7 +1411,7 @@ The session does not interpret it.</p>
 <li><strong><code>start</code> and <code>resume</code> take a run id.</strong> When you pass <code>null</code>, they generate a random UUID. The returned status carries the run id either way.</li>
 <li><strong><code>restart</code> requires a run id.</strong> It replaces a running turn only when that turn has the same run id. See <a href="#starting-a-run-again">starting a run again</a>.</li>
 <li><strong><code>end</code>, <code>park</code> and <code>append</code> take the turn, not the run id.</strong> The turn is the status that <code>start</code>, <code>restart</code> or <code>resume</code> returned. A run id may repeat, so only that status tells one turn from a later one under the same run id.</li>
-<li><strong><code>interrupt</code> takes no run id.</strong> It ends whatever turn runs, so a stop button does not need to know the owner.</li>
+<li><strong><code>stop</code> takes no run id.</strong> It ends whatever turn runs, so a stop button does not need to know the owner.</li>
 <li><strong>A refused start names the owner.</strong> <code>TurnInProgressException.getRunId()</code> returns the run id of the turn that runs.</li>
 <li><strong>An idle session keeps the run id of its last turn</strong>, next to the stop reason.</li>
 </ul>
@@ -1422,10 +1444,10 @@ After five refused attempts it gives up with an <code>IllegalStateException</cod
     I -- no --&gt; K{Fifth attempt?}
     K -- no --&gt; B
     K -- yes --&gt; L([Throw IllegalStateException])</code></pre>
-<p><code>end</code>, <code>interrupt</code>, <code>append</code>, <code>park</code> and <code>resume</code> follow the same loop with their own decision:</p>
+<p><code>end</code>, <code>stop</code>, <code>append</code>, <code>park</code> and <code>resume</code> follow the same loop with their own decision:</p>
 <ul>
-<li><strong><code>end</code></strong> writes only while the caller's turn runs. Otherwise it writes nothing and throws <code>TurnNoLongerRunsException</code>. So a harness ends only its own turn: a late <code>end</code> never ends a later turn, and an interrupt that landed first stands.</li>
-<li><strong><code>interrupt</code></strong> writes the <code>TURN.INTERRUPT</code> event and, when a turn runs, the <code>TURN.STATUS</code> event that ends it, in one append.</li>
+<li><strong><code>end</code></strong> writes only while the caller's turn runs. Otherwise it writes nothing and throws <code>TurnNoLongerRunsException</code>. So a harness ends only its own turn: a late <code>end</code> never ends a later turn, and a stop that landed first stands.</li>
+<li><strong><code>stop</code></strong> writes the <code>TURN.STOP</code> event and, when a turn runs, the <code>TURN.STATUS</code> event that ends it, in one append.</li>
 <li><strong><code>append</code></strong> writes the caller's events only while the caller's turn runs, and no status event. See <a href="#appending-within-a-turn">appending within a turn</a>.</li>
 <li><strong><code>park</code></strong> and <strong><code>resume</code></strong> are described below.</li>
 </ul>
@@ -1473,7 +1495,7 @@ Returning the status as it stands would not be enough to tell: a later turn may 
 </span></code></pre></div>
 <p><code>TurnNoLongerRunsException</code> is an <code>IllegalStateException</code>, like the exception for a write that kept losing to other appends. A retry helps for that one and not for this one, so catch it first.
 It also speaks for one call only. When an earlier call failed without a known outcome, a store timeout for example, and did end the turn, the call after it throws this exception although the events are in the log. Look for them by id before recording the work again.</p>
-<p><code>interrupt</code> takes no contributor. It is called from outside the harness, which has nothing of its own to write there.</p>
+<p><code>stop</code> takes no contributor. It is called from outside the harness, which has nothing of its own to write there.</p>
 <p>The contributed events are written as one append with the service's events, so the limits of the store apply to all of them together, the record size of the Kafka store for example.
 An event the store refuses fails the transition and leaves the turn as it was: an id that is already in the log, a system message the service does not allow, or a batch that is too large.
 A harness that cannot write the last events of a turn ends it without them, with <code>StopReason.ERROR</code>.</p>
@@ -1481,7 +1503,7 @@ A harness that cannot write the last events of a turn ends it without them, with
 <h2 id="appending-within-a-turn">Appending within a turn<a class="headerlink" href="#appending-within-a-turn" title="Permanent link">&para;</a></h2>
 <p>Between <code>start</code> and <code>end</code>, a harness appends what its turn produces.
 A plain append through the <code>SessionService</code> knows nothing of the turn.
-When an interrupt ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.</p>
+When a stop ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.</p>
 <p>Checking <code>stillRuns</code> before the append does not close the gap: the turn can end between the check and the append.
 <code>append</code> does both in one version-checked write, like a transition:</p>
 <div class="highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">TurnStatus</span><span class="w"> </span><span class="n">turn</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">turns</span><span class="p">.</span><span class="na">start</span><span class="p">(</span><span class="n">sessionId</span><span class="p">,</span><span class="w"> </span><span class="n">runId</span><span class="p">);</span>
@@ -1509,7 +1531,7 @@ When an interrupt ends the turn while the harness works on a step, and another t
 <ul>
 <li><strong>It writes only while the caller's turn runs.</strong> Otherwise it writes nothing and throws <code>TurnNoLongerRunsException</code>, also when a later turn runs under the same run id.</li>
 <li><strong>It writes no status event.</strong> The turn goes on.</li>
-<li><strong>It tells the harness of an interrupt, at the next write.</strong> Every append reads the status. The harness learns of an interrupt only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check <code>turns.status(sessionId).stillRuns(turn)</code> first.</li>
+<li><strong>It tells the harness of a stop, at the next write.</strong> Every append reads the status. The harness learns of a stop only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check <code>turns.status(sessionId).stillRuns(turn)</code> first.</li>
 <li><strong>A reply and its tool results belong in one append.</strong> A reply with tool calls that is written alone can be left without results when the next append is refused, and the next prompt then carries unanswered tool calls.</li>
 <li><strong>It takes any events but the turn's own</strong>, all of the same session, like a contributor.</li>
 <li><strong>It is optional.</strong> A plain append still works and still needs no turn. <code>append</code> costs two reads and one write, where a plain append costs one write.</li>
@@ -1563,12 +1585,12 @@ The retry comes with the same run id.
 <li><code>RUNNING</code>, which starts the new turn.</li>
 </ol>
 <p>No other writer can get between the two, so the session is never idle in between.
-There is no <code>TURN.INTERRUPT</code> event, because nobody asked the turn to stop.</p>
+There is no <code>TURN.STOP</code> event, because nobody asked the turn to stop.</p>
 <p>What to know before you use it:</p>
 <ul>
 <li><strong>You decide that the earlier attempt is dead.</strong> The turn service cannot tell a dead harness from a slow one. If a second request under the same run id is a duplicate for you, call <code>start</code>, which refuses it.</li>
 <li><strong>An earlier attempt that is still alive learns of it at its next write.</strong> Its <code>append</code>, <code>end</code> or <code>park</code> throws <code>TurnNoLongerRunsException</code>, because its turn was replaced. It stops there. It does not call <code>restart</code>, or the two attempts would keep replacing each other.</li>
-<li><strong>Only writes through the turn service are refused.</strong> An earlier attempt that appends through the <code>SessionService</code> still writes to the log, as after an interrupt. See "No guard on the log" <a href="#what-it-does-not-do">below</a>.</li>
+<li><strong>Only writes through the turn service are refused.</strong> An earlier attempt that appends through the <code>SessionService</code> still writes to the log, as after a stop. See "No guard on the log" <a href="#what-it-does-not-do">below</a>.</li>
 <li><strong>Two restarts at the same moment both succeed.</strong> The turn of the later one stays. The other caller learns of it at its next write.</li>
 <li><strong>The run id is required.</strong> It tells <code>restart</code> which running turn it may replace.</li>
 </ul>
@@ -1602,7 +1624,7 @@ How the work goes on is up to the harness: from the tail of the log, or from a p
         +start(sessionId, runId) TurnStatus
         +restart(sessionId, runId) TurnStatus
         +end(sessionId, turn, StopReason) TurnStatus
-        +interrupt(sessionId, reason) TurnStatus
+        +stop(sessionId, reason) TurnStatus
         +append(sessionId, turn, events)
         +park(sessionId, turn, Question) TurnStatus
         +pendingQuestion(sessionId) SessionEvent
@@ -1633,7 +1655,7 @@ How the work goes on is up to the harness: from the tail of the log, or from a p
         &lt;&lt;enumeration&gt;&gt;
         END_TURN
         ERROR
-        INTERRUPTED
+        STOPPED
         CANCELLED
         REQUIRES_ACTION
         SUPERSEDED
@@ -1670,7 +1692,7 @@ How the work goes on is up to the harness: from the tail of the log, or from a p
     ToolConfirmationQuestion ..&gt; Question : converts to</code></pre>
 <p><code>SessionService</code> is Spring AI's interface. <code>start</code>, <code>restart</code>, <code>end</code>, <code>park</code> and <code>resume</code> each have a second form that takes a <code>TurnEventContributor</code> as its last argument; the diagram shows the short forms. <code>TurnEventTypes</code> holds the four event types, and <code>SessionStatusEvents</code> and <code>QuestionEvents</code> build and read the events. The diagram leaves those helpers out.</p>
 <h2 id="a-turn-that-waits-for-a-person">A turn that waits for a person<a class="headerlink" href="#a-turn-that-waits-for-a-person" title="Permanent link">&para;</a></h2>
-<p>A turn can stop to ask a person something and go on later with the answer, on any instance, after any delay.
+<p>A turn can pause to ask a person something and go on later with the answer, on any instance, after any delay.
 The built-in kind of question is a tool confirmation: a tool call that needs a person's decision.
 A harness can also park on a question of its own kind.</p>
 <ul>
@@ -1880,7 +1902,7 @@ Only the message events reach the next prompt.</p>
 <li><strong>Name the run in the checkpoint.</strong> A session can hold many runs. With the run id in the payload, a retry does not go on from the checkpoint of another run.</li>
 <li><strong>A step that was not written runs again.</strong> A retry goes on after the newest checkpoint. A step that the dead attempt started but did not write is done a second time, with its tool calls. Make such tools safe to repeat.</li>
 <li><strong>Stop on <code>TurnNoLongerRunsException</code>.</strong> Someone ended the turn, or a restart replaced it. The refused step is not in the log, and the harness does not write it another way.</li>
-<li><strong>Check before a costly step.</strong> <code>append</code> tells of an interrupt only after the work of the step is done. Before a long model call or a tool with side effects, ask <code>turns.status(sessionId).stillRuns(turn)</code>.</li>
+<li><strong>Check before a costly step.</strong> <code>append</code> tells of a stop only after the work of the step is done. Before a long model call or a tool with side effects, ask <code>turns.status(sessionId).stillRuns(turn)</code>.</li>
 <li><strong>A retry of a parked run has nothing to do.</strong> <code>restart</code> throws <code>TurnParkedException</code>: the run waits for a person, and <code>answer</code> goes on with it. Catch the exception and drop the retry.</li>
 <li><strong>A retry of a finished run starts it again.</strong> See <a href="#a-run-that-already-finished">a run that already finished</a>.</li>
 <li><strong>Write the messages in one place.</strong> A harness that writes its steps itself does not call the model through the Spring AI session advisors on the same session. They store the messages too, and every message would be in the log twice.</li>
@@ -1888,11 +1910,54 @@ Only the message events reach the next prompt.</p>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>No guard on the log.</strong> An append through the <code>SessionService</code> never needs a running turn. A harness that does not call <code>start</code> still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses <a href="#appending-within-a-turn"><code>append</code></a>.</li>
-<li><strong>No lease.</strong> A turn whose harness died stays <code>RUNNING</code> until someone calls <code>interrupt</code>, which ends it, or until its run is <a href="#starting-a-run-again">started again</a>. A later version can add a lease that lets another run take over a turn that ran too long.</li>
+<li><strong>No lease.</strong> A turn whose harness died stays <code>RUNNING</code> until someone calls <code>stop</code>, which ends it, or until its run is <a href="#starting-a-run-again">started again</a>. A later version can add a lease that lets another run take over a turn that ran too long.</li>
 <li><strong>One answer per question.</strong> The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.</li>
-<li><strong>No stop by itself.</strong> An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own <code>append</code> or <code>end</code> throws <code>TurnNoLongerRunsException</code>. Check with <code>turns.status(sessionId).stillRuns(turn)</code>. The <a href="../chat-client/#interrupting-a-running-call"><code>ChatClient</code> binding</a> does this check for you.</li>
+<li><strong>The harness does not stop by itself.</strong> <code>stop</code> changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own <code>append</code> or <code>end</code> throws <code>TurnNoLongerRunsException</code>. Check with <code>turns.status(sessionId).stillRuns(turn)</code>. The <a href="../chat-client/#stopping-a-running-call"><code>ChatClient</code> binding</a> does this check for you.</li>
 <li><strong>No transaction around it.</strong> Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.</li>
 </ul>
+<h2 id="upgrading-from-0110">Upgrading from 0.11.0<a class="headerlink" href="#upgrading-from-0110" title="Permanent link">&para;</a></h2>
+<p>0.12.0 renames the stop from outside, which 0.11.0 called an interrupt:</p>
+<table>
+<thead>
+<tr>
+<th>0.11.0</th>
+<th>0.12.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TurnService#interrupt</code></td>
+<td><code>TurnService#stop</code></td>
+</tr>
+<tr>
+<td><code>StopReason.INTERRUPTED</code></td>
+<td><code>StopReason.STOPPED</code></td>
+</tr>
+<tr>
+<td><code>TurnEventTypes.INTERRUPT</code>, the <code>TURN.INTERRUPT</code> event</td>
+<td><code>TurnEventTypes.STOP</code>, the <code>TURN.STOP</code> event</td>
+</tr>
+<tr>
+<td><code>SessionStatusEvents#interrupt</code></td>
+<td><code>SessionStatusEvents#stop</code></td>
+</tr>
+<tr>
+<td><code>TurnInterruptAdvisor</code></td>
+<td><code>TurnStopAdvisor</code></td>
+</tr>
+<tr>
+<td><code>TurnInterruptedException</code></td>
+<td><code>TurnStoppedException</code></td>
+</tr>
+<tr>
+<td><code>TurnAdvisors.Builder#interruptible</code></td>
+<td><code>TurnAdvisors.Builder#stoppable</code></td>
+</tr>
+</tbody>
+</table>
+<p>The log stores these names, and neither version reads the other's.
+0.12.0 fails on a session whose last turn 0.11.0 ended with <code>INTERRUPTED</code>, and 0.11.0 fails on one that 0.12.0 ended with <code>STOPPED</code>.
+So do not run the two versions on the same sessions.</p>
 
 
 

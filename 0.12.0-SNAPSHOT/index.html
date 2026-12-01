@@ -762,12 +762,12 @@ It uses only the public extension points of the session: event types of its own,
 <tr>
 <td><strong>Session Turn</strong></td>
 <td><code>spring-ai-session-turn</code></td>
-<td>The <code>TurnService</code>: it starts, ends, interrupts, parks and resumes the turns of a session, and records each change as a <code>TURN.*</code> event in the session's log. It works with any Spring AI session store and does not depend on the <code>ChatClient</code>.</td>
+<td>The <code>TurnService</code>: it starts, ends, stops, parks and resumes the turns of a session, and records each change as a <code>TURN.*</code> event in the session's log. It works with any Spring AI session store and does not depend on the <code>ChatClient</code>.</td>
 </tr>
 <tr>
 <td><strong>Session Turn Advisor</strong></td>
 <td><code>spring-ai-session-turn-advisor</code></td>
-<td>The <code>ChatClient</code> binding of the turn. The <code>TurnStatusAdvisor</code> runs every call as a turn, parks a turn whose tool call waits for a person's confirmation, and resumes it from the decisions. The <code>TurnInterruptAdvisor</code> stops the tool loop of an interrupted call. <code>TurnAdvisors</code> builds the whole advisor chain.</td>
+<td>The <code>ChatClient</code> binding of the turn. The <code>TurnStatusAdvisor</code> runs every call as a turn, parks a turn whose tool call waits for a person's confirmation, and resumes it from the decisions. The <code>TurnStopAdvisor</code> ends the tool loop of a stopped call. <code>TurnAdvisors</code> builds the whole advisor chain.</td>
 </tr>
 <tr>
 <td><strong>Session Kafka</strong></td>
