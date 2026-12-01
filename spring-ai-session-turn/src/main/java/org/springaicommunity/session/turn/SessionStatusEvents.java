@@ -28,9 +28,9 @@ import org.springframework.util.Assert;
 /**
  * Builds and reads the events that record a session's turn status. A
  * {@link TurnEventTypes#STATUS} event records each transition, a turn that starts or
- * ends, and an {@link TurnEventTypes#INTERRUPT} event records each request to stop one.
- * Neither carries a message; the status, the run id and the reason go in the payload
- * under the {@code PAYLOAD_*} keys.
+ * ends, and a {@link TurnEventTypes#STOP} event records each request to stop one. Neither
+ * carries a message; the status, the run id and the reason go in the payload under the
+ * {@code PAYLOAD_*} keys.
  * <p>
  * {@link TurnService#status} reads the newest status event into a {@link TurnStatus}. The
  * events themselves stay in the log as the audit trail of the session's turns. They are
@@ -54,8 +54,7 @@ public final class SessionStatusEvents {
 	public static final String PAYLOAD_STOP_REASON = "stopReason";
 
 	/**
-	 * Payload key of an interrupt event: why the turn was to stop, when a reason was
-	 * given.
+	 * Payload key of a stop event: why the turn was to stop, when a reason was given.
 	 */
 	public static final String PAYLOAD_REASON = "reason";
 
@@ -101,9 +100,9 @@ public final class SessionStatusEvents {
 	 * Creates the event that records a request to stop the turn that runs on the session.
 	 * @param reason why the turn is to stop; {@code null} when none is given
 	 */
-	public static SessionEvent interrupt(String sessionId, @Nullable String reason) {
+	public static SessionEvent stop(String sessionId, @Nullable String reason) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
-		SessionEvent.Builder builder = SessionEvent.builder().sessionId(sessionId).type(TurnEventTypes.INTERRUPT);
+		SessionEvent.Builder builder = SessionEvent.builder().sessionId(sessionId).type(TurnEventTypes.STOP);
 		if (reason != null) {
 			builder.payload(PAYLOAD_REASON, reason);
 		}
@@ -143,11 +142,11 @@ public final class SessionStatusEvents {
 	}
 
 	/**
-	 * Reads the reason an interrupt event gives; {@code null} when none was given.
-	 * @throws IllegalArgumentException if the event is not an interrupt event
+	 * Reads the reason a stop event gives; {@code null} when none was given.
+	 * @throws IllegalArgumentException if the event is not a stop event
 	 */
 	public static @Nullable String reason(SessionEvent event) {
-		requireType(event, TurnEventTypes.INTERRUPT);
+		requireType(event, TurnEventTypes.STOP);
 		return text(event.getPayload().get(PAYLOAD_REASON));
 	}
 

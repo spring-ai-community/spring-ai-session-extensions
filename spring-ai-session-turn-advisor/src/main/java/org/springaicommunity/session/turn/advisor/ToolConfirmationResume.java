@@ -252,7 +252,7 @@ final class ToolConfirmationResume {
 			this.turns.end(sessionId, turn, StopReason.ERROR);
 		}
 		catch (TurnNoLongerRunsException ex) {
-			// Expected after an interrupt, which stands
+			// Expected after a stop, which stands
 			logger.debug("The resumed turn of session [{}] under run [{}] was not ended with {}: {}", sessionId,
 					turn.runId(), StopReason.ERROR, ex.getMessage());
 		}

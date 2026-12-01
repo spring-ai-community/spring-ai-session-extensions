@@ -37,14 +37,14 @@ import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 import org.springframework.util.Assert;
 
 /**
- * Stops the tool-calling loop after an interrupt. Before each model round the advisor
- * reads the session's turn status. When the call's turn no longer runs, because
- * {@link TurnService#interrupt} ended it, the advisor throws
- * {@link TurnInterruptedException} and the loop unwinds. The rounds that already ran stay
- * in the log, the tool results of the last one included.
+ * Ends the tool-calling loop after a stop. Before each model round the advisor reads the
+ * session's turn status. When the call's turn no longer runs, because
+ * {@link TurnService#stop} ended it, the advisor throws {@link TurnStoppedException} and
+ * the loop unwinds. The rounds that already ran stay in the log, the tool results of the
+ * last one included.
  * <p>
- * Without this advisor an interrupt frees the session while the interrupted call goes on:
- * its loop keeps running tools and storing messages, in between those of the next turn.
+ * Without this advisor a stop frees the session while the stopped call goes on: its loop
+ * keeps running tools and storing messages, in between those of the next turn.
  * <p>
  * The advisor sits just inside the {@link SessionMemoryAdvisor} (order
  * {@link #DEFAULT_ORDER}), so the memory advisor has stored the round's request by the
@@ -58,7 +58,7 @@ import org.springframework.util.Assert;
  * @author Christian Tzolov
  * @since 0.11.0
  */
-public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
+public final class TurnStopAdvisor implements CallAdvisor, StreamAdvisor {
 
 	/**
 	 * Just inside the {@link SessionMemoryAdvisor}, and so inside the tool-calling loop.
@@ -73,7 +73,7 @@ public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
 
 	private final Scheduler scheduler;
 
-	private TurnInterruptAdvisor(SessionService sessionService, int order, Scheduler scheduler) {
+	private TurnStopAdvisor(SessionService sessionService, int order, Scheduler scheduler) {
 		this.turns = new TurnService(sessionService);
 		this.order = order;
 		this.scheduler = scheduler;
@@ -85,7 +85,7 @@ public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
 
 	@Override
 	public String getName() {
-		return "TurnInterruptAdvisor";
+		return "TurnStopAdvisor";
 	}
 
 	@Override
@@ -119,11 +119,11 @@ public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
 
 	/**
 	 * Checks that the call's turn still runs.
-	 * @throws TurnInterruptedException if it does not
+	 * @throws TurnStoppedException if it does not
 	 */
 	private void check(ChatClientRequest request) {
 		if (!(request.context().get(TurnStatusAdvisor.TURN_ID_CONTEXT_KEY) instanceof String turnId)) {
-			throw new IllegalStateException("No turn id found in the advisor context. TurnInterruptAdvisor runs "
+			throw new IllegalStateException("No turn id found in the advisor context. TurnStopAdvisor runs "
 					+ "inside the tool-calling loop and needs the TurnStatusAdvisor outside it, which starts the turn "
 					+ "and sets TurnStatusAdvisor.TURN_ID_CONTEXT_KEY on the request it forwards");
 		}
@@ -131,7 +131,7 @@ public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
 		String sessionId = SessionContexts.sessionId(request.context());
 		TurnStatus status = this.turns.status(sessionId);
 		if (!status.isRunning() || !turnId.equals(status.eventId())) {
-			throw new TurnInterruptedException(sessionId, status);
+			throw new TurnStoppedException(sessionId, status);
 		}
 	}
 
@@ -164,8 +164,8 @@ public final class TurnInterruptAdvisor implements CallAdvisor, StreamAdvisor {
 			return this;
 		}
 
-		public TurnInterruptAdvisor build() {
-			return new TurnInterruptAdvisor(this.sessionService, this.order, this.scheduler);
+		public TurnStopAdvisor build() {
+			return new TurnStopAdvisor(this.sessionService, this.order, this.scheduler);
 		}
 
 	}

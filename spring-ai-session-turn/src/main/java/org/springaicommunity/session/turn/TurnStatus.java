@@ -29,7 +29,7 @@ import org.springframework.util.Assert;
  * the last one ended. It is read from the session's log, not stored on the session: the
  * newest {@link TurnEventTypes#STATUS} event, typed, or {@link #idle()} for a session
  * that has none. {@link TurnService#status} returns it; {@link TurnService#start},
- * {@link TurnService#end}, {@link TurnService#interrupt}, {@link TurnService#park} and
+ * {@link TurnService#end}, {@link TurnService#stop}, {@link TurnService#park} and
  * {@link TurnService#resume} change it.
  * <p>
  * It is serializable, so that an exception that carries a status, like

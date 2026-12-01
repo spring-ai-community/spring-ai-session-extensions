@@ -30,10 +30,9 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /**
- * The turns of a session: starts, ends, interrupts, parks and resumes them, and reads
- * their status. Every harness runs its turns through the same methods, so a turn started
- * on one instance can be interrupted from another, and two harnesses never run one
- * session at once.
+ * The turns of a session: starts, ends, stops, parks and resumes them, and reads their
+ * status. Every harness runs its turns through the same methods, so a turn started on one
+ * instance can be stopped from another, and two harnesses never run one session at once.
  * <p>
  * The service keeps no state of its own, so one instance may be kept or a new one created
  * for every call. The status is a projection of the session's log, the newest
@@ -117,7 +116,7 @@ public final class TurnService {
 	 * A session on which a turn already runs is busy. The call throws
 	 * {@link TurnInProgressException} with the run id of that turn; nothing is written
 	 * and nothing is queued. The caller decides what a busy session means for it: fail,
-	 * retry later, or {@link #interrupt} the running turn and start again. <pre>{@code
+	 * retry later, or {@link #stop} the running turn and start again. <pre>{@code
 	 * try {
 	 *     TurnStatus turn = turns.start(sessionId, runId);
 	 * }
@@ -126,9 +125,9 @@ public final class TurnService {
 	 * }
 	 * }</pre>
 	 * <p>
-	 * The turn runs until {@link #end} or {@link #interrupt} ends it, however long that
-	 * takes. A harness that dies in between leaves the session busy until someone
-	 * interrupts it, or until its run is started again with {@link #restart}.
+	 * The turn runs until {@link #end} or {@link #stop} ends it, however long that takes.
+	 * A harness that dies in between leaves the session busy until someone stops it, or
+	 * until its run is started again with {@link #restart}.
 	 * <p>
 	 * Starting a turn is optional. A harness that never calls this method leaves the
 	 * session idle and appends events freely: an append never requires a running turn.
@@ -316,8 +315,8 @@ public final class TurnService {
 	 * }
 	 * }</pre>
 	 * <p>
-	 * A turn can be ended from outside at any time, by an {@link #interrupt} for example,
-	 * and a new turn can start on the session. A plain append through the
+	 * A turn can be ended from outside at any time, by a {@link #stop} for example, and a
+	 * new turn can start on the session. A plain append through the
 	 * {@link SessionService} does not notice this and writes the step into the new turn.
 	 * Reading the status first does not help: the turn can end between the read and the
 	 * append. This method checks the status and writes the events in one version-checked
@@ -325,9 +324,9 @@ public final class TurnService {
 	 * <p>
 	 * When the turn no longer runs, nothing is written and the call throws
 	 * {@link TurnNoLongerRunsException}. This holds also when a later turn runs under the
-	 * same run id. The harness stops its work there. It learns of an interrupt at its
-	 * next append, not during the step, so before a costly step it can read
-	 * {@link #status} and ask {@link TurnStatus#stillRuns}.
+	 * same run id. The harness stops its work there. It learns of a stop at its next
+	 * append, not during the step, so before a costly step it can read {@link #status}
+	 * and ask {@link TurnStatus#stillRuns}.
 	 * <p>
 	 * The events of one call land together or not at all. Events that belong together, a
 	 * model reply and the results of its tool calls for example, go in one call.
@@ -386,8 +385,8 @@ public final class TurnService {
 	 * <p>
 	 * Only the holder of the turn can end it. When the turn no longer runs, nothing is
 	 * written and {@link TurnNoLongerRunsException} is thrown: another writer ended the
-	 * turn first, an {@link #interrupt} for example, and that end stands. This holds also
-	 * when a later turn runs under the same run id: a late end never ends a later turn. A
+	 * turn first, a {@link #stop} for example, and that end stands. This holds also when
+	 * a later turn runs under the same run id: a late end never ends a later turn. A
 	 * harness calls this method when its turn is over, and catches the exception to learn
 	 * that the turn was ended from outside: <pre>{@code
 	 * try {
@@ -403,18 +402,17 @@ public final class TurnService {
 	 * @param stopReason why the turn ends: {@link StopReason#END_TURN} when the model
 	 * answered, {@link StopReason#ERROR} when the call failed,
 	 * {@link StopReason#CANCELLED} when the client stopped listening. Not
-	 * {@link StopReason#REQUIRES_ACTION}, {@link StopReason#INTERRUPTED} or
-	 * {@link StopReason#SUPERSEDED}: those are written by {@link #park},
-	 * {@link #interrupt} and {@link #restart}, with the event that goes with them
+	 * {@link StopReason#REQUIRES_ACTION}, {@link StopReason#STOPPED} or
+	 * {@link StopReason#SUPERSEDED}: those are written by {@link #park}, {@link #stop}
+	 * and {@link #restart}, with the event that goes with them
 	 * @return the new status: {@code IDLE} with this reason
 	 * @throws TurnNoLongerRunsException if the turn no longer runs; this call writes
 	 * nothing. It is an {@link IllegalStateException} that a retry cannot cure, so catch
 	 * it before that type
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
-	 * still runs, so the harness retries the call or leaves the turn to an
-	 * {@link #interrupt}
+	 * still runs, so the harness retries the call or leaves the turn to an {@link #stop}
 	 * @throws IllegalArgumentException if the stop reason is one that {@link #park},
-	 * {@link #interrupt} or {@link #restart} writes, whether the turn still runs or not;
+	 * {@link #stop} or {@link #restart} writes, whether the turn still runs or not;
 	 * nothing is written
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason) {
@@ -449,8 +447,8 @@ public final class TurnService {
 	 * nothing
 	 * @throws IllegalStateException if the write kept losing to other appends
 	 * @throws IllegalArgumentException if the stop reason is one that {@link #park},
-	 * {@link #interrupt} or {@link #restart} writes, or if a contributed event is one of
-	 * the turn's own types or belongs to another session
+	 * {@link #stop} or {@link #restart} writes, or if a contributed event is one of the
+	 * turn's own types or belongs to another session
 	 * @since 0.12.0
 	 */
 	public TurnStatus end(String sessionId, TurnStatus turn, StopReason stopReason, TurnEventContributor contributor) {
@@ -462,8 +460,8 @@ public final class TurnService {
 		Assert.isTrue(stopReason != StopReason.REQUIRES_ACTION,
 				"A turn does not end with REQUIRES_ACTION: park it instead, which records the question it waits on. "
 						+ "Without the question the session could neither start nor resume");
-		Assert.isTrue(stopReason != StopReason.INTERRUPTED,
-				"A turn does not end with INTERRUPTED: interrupt it instead, which records the request");
+		Assert.isTrue(stopReason != StopReason.STOPPED,
+				"A turn does not end with STOPPED: call stop instead, which records the request");
 		Assert.isTrue(stopReason != StopReason.SUPERSEDED,
 				"A turn does not end with SUPERSEDED: restart its run instead, which starts the turn that replaces it");
 		return writeStatus(sessionId, (version, current) -> {
@@ -480,17 +478,17 @@ public final class TurnService {
 
 	/**
 	 * Asks the turn that runs on the session to stop, and ends it. Appends an
-	 * {@link TurnEventTypes#INTERRUPT} event that records the request and, when a turn
-	 * runs, a {@link TurnEventTypes#STATUS} event that ends it with
-	 * {@link StopReason#INTERRUPTED}, both in one append so that the request and the
-	 * transition land together. When no turn runs only the request is recorded.
+	 * {@link TurnEventTypes#STOP} event that records the request and, when a turn runs, a
+	 * {@link TurnEventTypes#STATUS} event that ends it with {@link StopReason#STOPPED},
+	 * both in one append so that the request and the transition land together. When no
+	 * turn runs only the request is recorded.
 	 * <p>
 	 * Callable from anywhere: a UI's stop button, another instance, a scheduler. The
 	 * status moves to {@code IDLE} at once, so the next {@link #start} on the session
 	 * succeeds. This is also how a session is freed whose harness died during a turn. The
-	 * harness that runs the turn does not stop by itself, though: it learns of the
-	 * interrupt when it reads the status inside its loop, or when its own {@link #end}
-	 * throws {@link TurnNoLongerRunsException}, because the interrupt stands.
+	 * harness that runs the turn does not stop by itself, though: it learns of the stop
+	 * when it reads the status inside its loop, or when its own {@link #end} throws
+	 * {@link TurnNoLongerRunsException}, because the stop stands.
 	 * <p>
 	 * A parked session has no turn to stop. The request is recorded and the pause stays
 	 * as it is: the question remains open, and the session resumes with an answer, not
@@ -499,28 +497,28 @@ public final class TurnService {
 	 * @param sessionId the session
 	 * @param reason why the turn is to stop, recorded with the request; may be
 	 * {@code null}
-	 * @return the status after the call: {@code IDLE} with {@link StopReason#INTERRUPTED}
+	 * @return the status after the call: {@code IDLE} with {@link StopReason#STOPPED}
 	 * when a turn was ended, otherwise the status as it stands
 	 * @throws IllegalStateException if the write kept losing to other appends; nothing
 	 * was written and the call can be retried
 	 * @throws IllegalArgumentException if the session does not exist
 	 */
-	public TurnStatus interrupt(String sessionId, @Nullable String reason) {
+	public TurnStatus stop(String sessionId, @Nullable String reason) {
 		Assert.hasText(sessionId, "sessionId must not be null or empty");
 		return writeStatus(sessionId, (version, current) -> {
 			List<SessionEvent> events = new ArrayList<>(2);
-			events.add(SessionStatusEvents.interrupt(sessionId, reason));
+			events.add(SessionStatusEvents.stop(sessionId, reason));
 			SessionEvent idle = null;
 			String runningRunId = current.runningRunId();
 			if (runningRunId != null) {
-				idle = SessionStatusEvents.idle(sessionId, runningRunId, StopReason.INTERRUPTED);
+				idle = SessionStatusEvents.idle(sessionId, runningRunId, StopReason.STOPPED);
 				events.add(idle);
 			}
 			if (!this.sessionService.appendEvents(sessionId, events, version)) {
 				return null;
 			}
 			return (idle != null) ? TurnStatus.from(idle) : current;
-		}, () -> "Session '" + sessionId + "' could not be interrupted: the log kept changing");
+		}, () -> "Session '" + sessionId + "' could not be stopped: the log kept changing");
 	}
 
 	/**

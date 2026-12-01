@@ -23,8 +23,8 @@ import org.springframework.util.Assert;
 /**
  * Thrown by {@link TurnService#end}, {@link TurnService#park} and
  * {@link TurnService#append} when the turn no longer runs: another writer ended it first,
- * an {@link TurnService#interrupt interrupt} for example, or a {@link TurnService#restart
- * restart} of the run replaced it. The call writes nothing and does not call a
+ * a {@link TurnService#stop stop} for example, or a {@link TurnService#restart restart}
+ * of the run replaced it. The call writes nothing and does not call a
  * {@link TurnEventContributor}, so it did not record the events the harness wanted to
  * write.
  * <p>

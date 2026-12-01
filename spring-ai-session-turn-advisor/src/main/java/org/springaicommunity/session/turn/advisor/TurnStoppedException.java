@@ -19,19 +19,19 @@ package org.springaicommunity.session.turn.advisor;
 import org.springaicommunity.session.turn.TurnStatus;
 
 /**
- * Thrown by the {@link TurnInterruptAdvisor} before a model round when the call's turn no
- * longer runs, because an {@link org.springaicommunity.session.turn.TurnService#interrupt
- * interrupt} ended it. The exception unwinds the tool-calling loop. The
- * {@link TurnStatusAdvisor} outside the loop finds the turn already ended and leaves the
- * status alone, so the interrupt stands.
+ * Thrown by the {@link TurnStopAdvisor} before a model round when the call's turn no
+ * longer runs, because a {@link org.springaicommunity.session.turn.TurnService#stop stop}
+ * ended it. The exception unwinds the tool-calling loop. The {@link TurnStatusAdvisor}
+ * outside the loop finds the turn already ended and leaves the status alone, so the stop
+ * stands.
  * <p>
- * Catch it around {@code ChatClient.call()} to decide what an interrupted turn means for
- * the application. With {@code stream()} it arrives as the error signal of the
- * {@code Flux}. <pre>{@code
+ * Catch it around {@code ChatClient.call()} to decide what a stopped turn means for the
+ * application. With {@code stream()} it arrives as the error signal of the {@code Flux}.
+ * <pre>{@code
  * try {
  *     chatClient.prompt().user("...").call().content();
  * }
- * catch (TurnInterruptedException ex) {
+ * catch (TurnStoppedException ex) {
  *     // ex.getStatus() says how the session stands: idle with the reason the turn
  *     // ended for, or running when a restart of the run replaced the turn
  * }
@@ -40,7 +40,7 @@ import org.springaicommunity.session.turn.TurnStatus;
  * @author Christian Tzolov
  * @since 0.11.0
  */
-public class TurnInterruptedException extends RuntimeException {
+public class TurnStoppedException extends RuntimeException {
 
 	private final String sessionId;
 
@@ -51,7 +51,7 @@ public class TurnInterruptedException extends RuntimeException {
 	 * @param sessionId the session the turn ran on
 	 * @param status the status of the session as read when the loop was stopped
 	 */
-	public TurnInterruptedException(String sessionId, TurnStatus status) {
+	public TurnStoppedException(String sessionId, TurnStatus status) {
 		super("The turn of session '" + sessionId + "' no longer runs; the status is " + status.status()
 				+ ((status.stopReason() != null) ? " (" + status.stopReason() + ")" : ""));
 		this.sessionId = sessionId;

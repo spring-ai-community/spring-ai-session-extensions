@@ -32,8 +32,8 @@ import org.springframework.util.Assert;
 /**
  * Builds the advisors that run a {@code ChatClient} call as a turn of a session, at their
  * orders: the {@link TurnStatusAdvisor}, the Spring AI session advisors, and the
- * {@link TurnInterruptAdvisor}. The settings the advisors share are set once here, so
- * they cannot differ. <pre>{@code
+ * {@link TurnStopAdvisor}. The settings the advisors share are set once here, so they
+ * cannot differ. <pre>{@code
  * ChatClient chatClient = ChatClient.builder(chatModel)
  *     .defaultAdvisors(TurnAdvisors.builder(sessionService).build())
  *     .build();
@@ -68,7 +68,7 @@ public final class TurnAdvisors {
 
 		private boolean sessionIdInToolContext;
 
-		private boolean interruptible = true;
+		private boolean stoppable = true;
 
 		private Consumer<SessionAdvisors.Builder> sessionAdvisors = session -> {
 		};
@@ -111,13 +111,13 @@ public final class TurnAdvisors {
 		}
 
 		/**
-		 * Whether an interrupt stops the tool-calling loop of the running call, with the
-		 * {@link TurnInterruptAdvisor}; {@code true} by default. It costs one indexed
-		 * read per model round. Without it an interrupted call goes on storing messages
-		 * while the next turn runs.
+		 * Whether a stop ends the tool-calling loop of the running call, with the
+		 * {@link TurnStopAdvisor}; {@code true} by default. It costs one indexed read per
+		 * model round. Without it a stopped call goes on storing messages while the next
+		 * turn runs.
 		 */
-		public Builder interruptible(boolean interruptible) {
-			this.interruptible = interruptible;
+		public Builder stoppable(boolean stoppable) {
+			this.stoppable = stoppable;
 			return this;
 		}
 
@@ -141,20 +141,20 @@ public final class TurnAdvisors {
 			SessionAdvisors.Builder session = SessionAdvisors.builder(this.sessionService);
 			this.sessionAdvisors.accept(session);
 			session.sessionIdInToolContext(this.sessionIdInToolContext);
-			TurnInterruptAdvisor.Builder interrupt = TurnInterruptAdvisor.builder(this.sessionService);
+			TurnStopAdvisor.Builder stop = TurnStopAdvisor.builder(this.sessionService);
 			if (this.toolCallingManager != null) {
 				turnStatus.toolCallingManager(this.toolCallingManager);
 			}
 			if (this.scheduler != null) {
 				turnStatus.scheduler(this.scheduler);
 				session.scheduler(this.scheduler);
-				interrupt.scheduler(this.scheduler);
+				stop.scheduler(this.scheduler);
 			}
 			List<Advisor> advisors = new ArrayList<>();
 			advisors.add(turnStatus.build());
 			advisors.addAll(session.build());
-			if (this.interruptible) {
-				advisors.add(interrupt.build());
+			if (this.stoppable) {
+				advisors.add(stop.build());
 			}
 			return List.copyOf(advisors);
 		}

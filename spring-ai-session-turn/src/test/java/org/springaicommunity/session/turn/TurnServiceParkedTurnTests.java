@@ -106,8 +106,8 @@ class TurnServiceParkedTurnTests {
 			.satisfies(ex -> assertThat(ex.getSessionId()).isEqualTo(this.sessionId));
 		assertThat(this.turns.status(this.sessionId)).isEqualTo(parked);
 		assertThat(this.turns.pendingQuestion(this.sessionId)).isNotNull();
-		// An interrupt records the request and leaves the pause as it is: nothing runs
-		assertThat(this.turns.interrupt(this.sessionId, "stop").isParked()).isTrue();
+		// A stop records the request and leaves the pause as it is: nothing runs
+		assertThat(this.turns.stop(this.sessionId, "stop").isParked()).isTrue();
 	}
 
 	@Test
@@ -127,13 +127,13 @@ class TurnServiceParkedTurnTests {
 	}
 
 	@Test
-	void parkAfterAnInterruptIsRefusedAndTheInterruptStands() {
+	void parkAfterAnStopIsRefusedAndTheStopStands() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "user pressed stop");
+		this.turns.stop(this.sessionId, "user pressed stop");
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.park(this.sessionId, turn, QUESTION))
-			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.STOPPED));
 
 		assertThat(this.turns.status(this.sessionId).isParked()).isFalse();
 		assertThat(questionEvents()).isEmpty();
@@ -329,17 +329,17 @@ class TurnServiceParkedTurnTests {
 	void parkWithAContributorThrowsWhenTheTurnNoLongerRuns() {
 		runningTurnWithAPausedReply();
 		TurnStatus turn = turn(this.sessionId, "run-1");
-		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.park(this.sessionId, turn, QUESTION,
 					(current, next) -> List.of(harnessState("resumeAfter", "tools"))))
-			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(interrupted));
+			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(stopped));
 
 		// Neither the question nor the state to resume from was written
 		assertThat(questionEvents()).isEmpty();
 		assertThat(events(HARNESS_STATE)).isEmpty();
-		assertThat(this.turns.status(this.sessionId)).isEqualTo(interrupted);
+		assertThat(this.turns.status(this.sessionId)).isEqualTo(stopped);
 	}
 
 	@Test

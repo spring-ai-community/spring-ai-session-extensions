@@ -190,36 +190,36 @@ class TurnStatusAdvisorTests {
 	}
 
 	@Test
-	void interruptDuringCallStands() {
+	void stopDuringCallStands() {
 		this.model.then(prompt -> {
-			this.turns.interrupt(SESSION_ID, "user pressed stop");
+			this.turns.stop(SESSION_ID, "user pressed stop");
 			return answer("Too late.");
 		});
 
 		this.client.prompt().user("Hi").advisors(SessionAdvisors.session(SESSION_ID)).call().content();
 
-		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.STOPPED);
 	}
 
-	// --- an interrupt stops the tool loop
+	// --- a stop ends the tool loop
 
 	@Test
-	void interruptStopsToolLoopBeforeNextModelRound() {
+	void stopEndsToolLoopBeforeNextModelRound() {
 		this.model.thenCall("s1", "press_stop", "{\"city\":\"Paris\"}").thenAnswer("Never asked for.");
 
 		assertThatThrownBy(
 				() -> this.client.prompt().user("Go").advisors(SessionAdvisors.session(SESSION_ID)).call().content())
-			.isInstanceOfSatisfying(TurnInterruptedException.class,
-					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+			.isInstanceOfSatisfying(TurnStoppedException.class,
+					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.STOPPED));
 
 		// The second model round never ran, and the round that ran is whole in the log
 		assertThat(this.model.prompts()).hasSize(1);
 		assertThat(log()).containsExactly("Go", "call:s1", "result:s1");
-		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.STOPPED);
 	}
 
 	@Test
-	void interruptStopsStreamedToolLoop() {
+	void stopEndsStreamedToolLoop() {
 		this.model.thenCall("s1", "press_stop", "{\"city\":\"Paris\"}").thenAnswer("Never asked for.");
 
 		assertThatThrownBy(() -> this.client.prompt()
@@ -228,18 +228,18 @@ class TurnStatusAdvisorTests {
 			.stream()
 			.content()
 			.collectList()
-			.block()).isInstanceOf(TurnInterruptedException.class);
+			.block()).isInstanceOf(TurnStoppedException.class);
 
 		assertThat(this.model.prompts()).hasSize(1);
-		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.STOPPED);
 	}
 
 	@Test
-	void interruptedCallLeavesLaterTurnUnderSameRunIdAlone() {
-		// While the first call's tool runs, it is interrupted and a second turn starts
+	void stoppedCallLeavesLaterTurnUnderSameRunIdAlone() {
+		// While the first call's tool runs, it is stopped and a second turn starts
 		// under the same run id
 		ToolCallback stopAndRestart = FunctionToolCallback.builder("press_stop", (City city) -> {
-			this.turns.interrupt(SESSION_ID, "user pressed stop");
+			this.turns.stop(SESSION_ID, "user pressed stop");
 			this.turns.start(SESSION_ID, "run-1");
 			return "stopped";
 		}).description("Presses stop").inputType(City.class).build();
@@ -251,7 +251,7 @@ class TurnStatusAdvisorTests {
 			.advisors(SessionAdvisors.session(SESSION_ID))
 			.advisors(TurnStatusAdvisor.runId("run-1"))
 			.call()
-			.content()).isInstanceOf(TurnInterruptedException.class);
+			.content()).isInstanceOf(TurnStoppedException.class);
 
 		// The first call's own end did not end the second turn
 		assertThat(this.turns.status(SESSION_ID).isRunning("run-1")).isTrue();
@@ -259,9 +259,9 @@ class TurnStatusAdvisorTests {
 	}
 
 	@Test
-	void withoutInterruptCheckInterruptedLoopGoesOn() {
+	void withoutStopCheckStoppedLoopGoesOn() {
 		ChatClient client = ChatClient.builder(this.model)
-			.defaultAdvisors(TurnAdvisors.builder(this.sessionService).interruptible(false).build())
+			.defaultAdvisors(TurnAdvisors.builder(this.sessionService).stoppable(false).build())
 			.defaultTools(stopButton())
 			.build();
 		this.model.thenCall("s1", "press_stop", "{\"city\":\"Paris\"}").thenAnswer("Done anyway.");
@@ -269,13 +269,13 @@ class TurnStatusAdvisorTests {
 		String reply = client.prompt().user("Go").advisors(SessionAdvisors.session(SESSION_ID)).call().content();
 
 		assertThat(reply).isEqualTo("Done anyway.");
-		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(SESSION_ID).stopReason()).isEqualTo(StopReason.STOPPED);
 	}
 
 	@Test
-	void interruptCheckNeedsTurnStatusAdvisor() {
+	void stopCheckNeedsTurnStatusAdvisor() {
 		List<Advisor> advisors = new ArrayList<>(SessionAdvisors.builder(this.sessionService).build());
-		advisors.add(TurnInterruptAdvisor.builder(this.sessionService).build());
+		advisors.add(TurnStopAdvisor.builder(this.sessionService).build());
 		ChatClient client = ChatClient.builder(this.model).defaultAdvisors(advisors).build();
 		this.model.thenAnswer("Hello.");
 
@@ -288,10 +288,10 @@ class TurnStatusAdvisorTests {
 	@Test
 	void turnAdvisorsBuildsTheChainInOrder() {
 		assertThat(TurnAdvisors.builder(this.sessionService).build()).extracting(Advisor::getName)
-			.containsExactly("TurnStatusAdvisor", "SessionTurnAdvisor", "SessionMemoryAdvisor", "TurnInterruptAdvisor");
+			.containsExactly("TurnStatusAdvisor", "SessionTurnAdvisor", "SessionMemoryAdvisor", "TurnStopAdvisor");
 		assertThat(TurnAdvisors.builder(this.sessionService).build()).extracting(Advisor::getOrder).isSorted();
-		assertThat(TurnAdvisors.builder(this.sessionService).interruptible(false).build()).extracting(Advisor::getName)
-			.doesNotContain("TurnInterruptAdvisor");
+		assertThat(TurnAdvisors.builder(this.sessionService).stoppable(false).build()).extracting(Advisor::getName)
+			.doesNotContain("TurnStopAdvisor");
 	}
 
 	// --- a pause parks the turn
@@ -645,7 +645,7 @@ class TurnStatusAdvisorTests {
 	private ToolCallback stopButton() {
 		return FunctionToolCallback.builder("press_stop", (City city) -> {
 			this.ran.add("press_stop");
-			this.turns.interrupt(SESSION_ID, "user pressed stop");
+			this.turns.stop(SESSION_ID, "user pressed stop");
 			return "stopped";
 		}).description("Presses stop").inputType(City.class).build();
 	}

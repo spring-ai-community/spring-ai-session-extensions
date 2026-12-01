@@ -76,7 +76,7 @@ abstract class AbstractTurnServiceContractTests {
 	}
 
 	@Test
-	void turnStartsEndsAndIsInterruptedThroughTheStore() {
+	void turnStartsEndsAndIsStoppedThroughTheStore() {
 		String id = newSession();
 
 		TurnStatus started = this.turns.start(id, "run-1");
@@ -96,13 +96,13 @@ abstract class AbstractTurnServiceContractTests {
 
 		this.turns.start(id, "run-2");
 		append(id, new UserMessage("u2"));
-		assertThat(this.turns.interrupt(id, "user pressed stop").stopReason()).isEqualTo(StopReason.INTERRUPTED);
-		// The interrupted run's own end is refused: the interrupt stands
+		assertThat(this.turns.stop(id, "user pressed stop").stopReason()).isEqualTo(StopReason.STOPPED);
+		// The stopped run's own end is refused: the stop stands
 		assertThatThrownBy(() -> this.turns.end(id, turn(id, "run-2"), StopReason.END_TURN)).isInstanceOfSatisfying(
 				TurnNoLongerRunsException.class,
-				ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+				ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.STOPPED));
 		assertThat(this.turns.status(id).runId()).isEqualTo("run-2");
-		assertThat(this.repository.findEvents(id, ofType(TurnEventTypes.INTERRUPT))).singleElement()
+		assertThat(this.repository.findEvents(id, ofType(TurnEventTypes.STOP))).singleElement()
 			.satisfies(event -> assertThat(SessionStatusEvents.reason(event)).isEqualTo("user pressed stop"));
 		// The status never reaches the view
 		assertThat(this.sessionService.getActiveMessages(id)).extracting(message -> message.getText())
@@ -195,18 +195,18 @@ abstract class AbstractTurnServiceContractTests {
 		assertThatThrownBy(() -> this.turns.append(sessionId, turn, second))
 			.isInstanceOf(IllegalArgumentException.class);
 
-		this.turns.interrupt(sessionId, "user pressed stop");
+		this.turns.stop(sessionId, "user pressed stop");
 		assertThatThrownBy(
 				() -> this.turns.append(sessionId, turn, List.of(message(sessionId, new AssistantMessage("late")))))
 			.isInstanceOfSatisfying(TurnNoLongerRunsException.class,
-					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.STOPPED));
 		// The same repeat once the turn was ended: refused for the turn, although the
 		// step is in the log
 		assertThatThrownBy(() -> this.turns.append(sessionId, turn, second))
 			.isInstanceOf(TurnNoLongerRunsException.class);
 
 		assertThat(labels(this.repository.findEvents(sessionId, EventFilter.all()))).containsExactly("RUNNING", "u1",
-				"HARNESS.CHECKPOINT", "a1", "HARNESS.CHECKPOINT", "TURN.INTERRUPT", "IDLE");
+				"HARNESS.CHECKPOINT", "a1", "HARNESS.CHECKPOINT", "TURN.STOP", "IDLE");
 		assertThat(this.sessionService.getActiveMessages(sessionId)).extracting(message -> message.getText())
 			.containsExactly("u1", "a1");
 	}

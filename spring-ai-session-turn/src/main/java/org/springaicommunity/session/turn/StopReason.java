@@ -42,17 +42,17 @@ public enum StopReason {
 	REQUIRES_ACTION,
 
 	/**
-	 * An {@link TurnService#interrupt interrupt} ended the turn before it ran to its end.
-	 * The {@link TurnEventTypes#INTERRUPT} event that asked for the stop sits right
-	 * before the {@code STATUS} event that records this reason. Written by
-	 * {@link TurnService#interrupt} only, so {@link TurnService#end} refuses it.
+	 * A {@link TurnService#stop stop} ended the turn before it ran to its end. The
+	 * {@link TurnEventTypes#STOP} event that asked for the stop sits right before the
+	 * {@code STATUS} event that records this reason. Written by {@link TurnService#stop}
+	 * only, so {@link TurnService#end} refuses it.
 	 */
-	INTERRUPTED,
+	STOPPED,
 
 	/**
 	 * The client stopped listening before the turn ran to its end: it cancelled the
 	 * stream, closed the connection or timed out. Nobody asked the session to stop, so no
-	 * {@link TurnEventTypes#INTERRUPT} event goes with this reason.
+	 * {@link TurnEventTypes#STOP} event goes with this reason.
 	 */
 	CANCELLED,
 

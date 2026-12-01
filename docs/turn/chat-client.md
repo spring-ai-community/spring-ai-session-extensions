@@ -62,7 +62,7 @@ The module uses these context keys:
 |---|---|
 | `session_tool_call_decisions` (`TOOL_CALL_DECISIONS_CONTEXT_KEY`) | The `ToolCallDecisions` that answer the parked tool calls. |
 | `session_run_id` (`RUN_ID_CONTEXT_KEY`) | The run id of the turn. `TurnStatusAdvisor.runId(runId)` sets it; the advisor sets it on the response. See [the run id](#the-run-id). |
-| `session_turn_id` (`TURN_ID_CONTEXT_KEY`) | The id of the turn. The advisor sets it on the request it forwards, for the interrupt check. You do not set it. |
+| `session_turn_id` (`TURN_ID_CONTEXT_KEY`) | The id of the turn. The advisor sets it on the request it forwards, for the stop check. You do not set it. |
 
 ## The run id
 
@@ -110,7 +110,7 @@ It adds one advisor in front of them and one behind them, and leaves them as the
 
 A lower order runs further out.
 The `ToolCallingAdvisor` runs the advisors after it again for each tool round, so the `SessionMemoryAdvisor` stores every round.
-The `TurnInterruptAdvisor` runs on every round too, before the model is called.
+The `TurnStopAdvisor` runs on every round too, before the model is called.
 The `TurnStatusAdvisor` and the `SessionTurnAdvisor` run once per call.
 So the `TurnStatusAdvisor` sees the whole call, and it sees the response after the Spring AI advisors stored it.
 
@@ -222,7 +222,7 @@ The answer is recorded before the tools run.
 So an allowed call runs at most once, and a failure never runs it a second time.
 
 - **The run of the allowed calls fails.** The turn ends with `ERROR`. Every call of the reply gets the result "No result was recorded for this tool call.", so the log keeps no call without a result.
-- **The instance dies during the resume.** The turn stays `RUNNING`, and another resume is refused. A tool may have run without its result in the log. Free the session with `TurnService.interrupt`. On the next call, Spring AI's turn advisor gives the calls without a result the same "No result was recorded" result.
+- **The instance dies during the resume.** The turn stays `RUNNING`, and another resume is refused. A tool may have run without its result in the log. Free the session with `TurnService.stop`. On the next call, Spring AI's turn advisor gives the calls without a result the same "No result was recorded" result.
 
 ## What the `TurnStatusAdvisor` decides on each call
 
@@ -270,32 +270,32 @@ The person did not decide, so the advisor closes the question before the text go
 - **The session waits on the tool confirmation of its newest reply.** The advisor stores a denial for each open tool call, with the text of `TurnStatusAdvisor.ABANDONED_DENY_MESSAGE`. The log then says the calls were denied, not that they have no result.
 - **The session waits on a question of another kind, or the log changed since it parked.** The question gets an empty answer, and no tool runs.
 
-## Interrupting a running call
+## Stopping a running call
 
-`TurnService.interrupt(sessionId, reason)` ends the running turn at once, from a stop button or another instance.
+`TurnService.stop(sessionId, reason)` ends the running turn at once, from a stop button or another instance.
 The session is then free for the next turn.
 
-The interrupted call must stop too.
+The call that ran the turn must stop too.
 Otherwise its tool loop goes on, and its messages land in between those of the next turn.
-The `TurnInterruptAdvisor` stops it.
-Before each model round it checks that the call's turn still runs, and throws `TurnInterruptedException` when it does not.
+The `TurnStopAdvisor` stops it.
+Before each model round it checks that the call's turn still runs, and throws `TurnStoppedException` when it does not.
 The rounds that already ran stay in the log, with their tool results.
 
 ```java
 try {
     chatClient.prompt().user("...").advisors(SessionAdvisors.session(sessionId)).call().content();
 }
-catch (TurnInterruptedException ex) {
-    // ex.getStatus() says how the session stands: IDLE with INTERRUPTED after an interrupt,
+catch (TurnStoppedException ex) {
+    // ex.getStatus() says how the session stands: IDLE with STOPPED after a stop,
     // or RUNNING when a restart of the run replaced the turn
 }
 ```
 
 With `stream()` the exception is the error signal of the `Flux`.
-The failed call does not change the status: it stays as the interrupt left it.
+The failed call does not change the status: it stays as the stop left it.
 The check is one indexed read per model round.
 A tool that already runs is not stopped: the loop stops before the next model round.
-`TurnAdvisors` adds the advisor by default, and `interruptible(false)` leaves it out.
+`TurnAdvisors` adds the advisor by default, and `stoppable(false)` leaves it out.
 
 ## Configuring the advisors
 
@@ -316,10 +316,10 @@ ChatClient chatClient = ChatClient.builder(chatModel)
 | `sessionIdInToolContext(true)` | Tools get the session id in their tool context. It applies to the calls of the loop and to the allowed calls of a resume alike. |
 | `toolCallingManager(manager)` | The manager that runs the allowed calls of a resume. Use the one the `ChatClient`'s tool-calling advisor uses. |
 | `scheduler(scheduler)` | The scheduler for the session calls of a streamed call, for every advisor. |
-| `interruptible(false)` | Leaves the `TurnInterruptAdvisor` out. |
+| `stoppable(false)` | Leaves the `TurnStopAdvisor` out. |
 | `sessionAdvisors(session -> ...)` | The settings of the Spring AI session advisors, compaction for example. |
 
-You can also build the three parts yourself, with `TurnStatusAdvisor.builder`, `SessionAdvisors.builder` and `TurnInterruptAdvisor.builder`.
+You can also build the three parts yourself, with `TurnStatusAdvisor.builder`, `SessionAdvisors.builder` and `TurnStopAdvisor.builder`.
 
 ## Streaming
 

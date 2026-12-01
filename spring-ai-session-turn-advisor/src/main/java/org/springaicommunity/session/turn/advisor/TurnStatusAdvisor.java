@@ -68,7 +68,7 @@ import org.springframework.util.StringUtils;
  * with {@link TurnInProgressException}.</li>
  * <li>After the call it ends the turn: {@link StopReason#END_TURN}, or
  * {@link StopReason#ERROR} when the call failed, or {@link StopReason#CANCELLED} when a
- * stream was cancelled. An interrupt that ended the turn first stands.</li>
+ * stream was cancelled. A stop that ended the turn first stands.</li>
  * <li>When the tool-calling loop pauses on a tool call that needs a person's
  * confirmation, it parks the turn on a {@link ToolConfirmationQuestion} instead of ending
  * it.</li>
@@ -113,8 +113,8 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 
 	/**
 	 * The context key of the turn's id, the id of the status event that started it. The
-	 * advisor sets it on the request it forwards, and the {@link TurnInterruptAdvisor}
-	 * inside the tool-calling loop reads it.
+	 * advisor sets it on the request it forwards, and the {@link TurnStopAdvisor} inside
+	 * the tool-calling loop reads it.
 	 */
 	public static final String TURN_ID_CONTEXT_KEY = "session_turn_id";
 
@@ -213,7 +213,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 			response = chain.nextCall(turn.request());
 		}
 		catch (RuntimeException ex) {
-			// A no-op when an interrupt ended the turn first: the interrupt stands
+			// A no-op when a stop ended the turn first: the stop stands
 			end(sessionId, turn.status(), StopReason.ERROR);
 			throw ex;
 		}
@@ -309,7 +309,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 			this.turns.park(sessionId, turn, question.toQuestion());
 		}
 		catch (TurnNoLongerRunsException ex) {
-			// An interrupt ended the turn first: it stays as the interrupt left it
+			// A stop ended the turn first: it stays as the stop left it
 			logger.debug("The turn of session [{}] under run [{}] was not parked: {}", sessionId, turn.runId(),
 					ex.getMessage());
 		}
@@ -320,15 +320,15 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	}
 
 	/**
-	 * Ends the turn; best-effort, since the call's outcome stands. A turn that an
-	 * interrupt ended first stays as the interrupt left it.
+	 * Ends the turn; best-effort, since the call's outcome stands. A turn that an stop
+	 * ended first stays as the stop left it.
 	 */
 	private void end(String sessionId, TurnStatus turn, StopReason stopReason) {
 		try {
 			this.turns.end(sessionId, turn, stopReason);
 		}
 		catch (TurnNoLongerRunsException ex) {
-			// Expected after an interrupt, which stands
+			// Expected after a stop, which stands
 			logger.debug("The turn of session [{}] under run [{}] was not ended with {}: {}", sessionId, turn.runId(),
 					stopReason, ex.getMessage());
 		}

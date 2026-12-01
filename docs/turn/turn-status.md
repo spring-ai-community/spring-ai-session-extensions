@@ -6,7 +6,7 @@ A turn is one piece of work a harness does on a session: from a user's message t
 This solves three problems that a plain conversation log has:
 
 - **Two harnesses can run one session at the same time.** Two instances, or two browser tabs, append their messages in between each other's. With a turn status, the second one is refused.
-- **A running turn cannot be stopped from elsewhere.** A stop button on another instance has nothing to write to. With a turn status, it records an interrupt that the running harness reads.
+- **A running turn cannot be stopped from elsewhere.** A stop button on another instance has nothing to write to. With a turn status, it records a stop that the running harness reads.
 - **A turn that waits for a person is lost on a restart.** A tool call that needs a confirmation pauses the turn, and the pause lives only in memory. With a turn status, the question is in the log, and any instance can resume the turn with the answer.
 
 The module works with any Spring AI session store, because it uses only what every store has: events of its own type, a read by type, and a version-checked append.
@@ -43,7 +43,7 @@ try {
     turns.end(sessionId, turn, StopReason.END_TURN);
 }
 catch (TurnNoLongerRunsException ex) {
-    // another writer ended the turn first, an interrupt for example: nothing is left to end
+    // another writer ended the turn first, a stop for example: nothing is left to end
 }
 catch (RuntimeException ex) {
     try {
@@ -61,13 +61,13 @@ A refused start writes nothing and owns no turn.
 That is why it stays outside the second `try`: there is no turn to end.
 
 `end` ends only the turn the caller holds.
-When that turn no longer runs, because an interrupt ended it for example, `end` writes nothing and throws `TurnNoLongerRunsException`, which carries the status as it stands.
+When that turn no longer runs, because a stop ended it for example, `end` writes nothing and throws `TurnNoLongerRunsException`, which carries the status as it stands.
 
 From anywhere else, a UI or another instance:
 
 ```java
 turns.status(sessionId);                          // RUNNING under run-7, or IDLE with a stop reason
-turns.interrupt(sessionId, "user pressed stop");  // ends the running turn
+turns.stop(sessionId, "user pressed stop");  // ends the running turn
 ```
 
 `TurnService` keeps no state. It reads and writes through the `SessionService`, so you can create one per call or keep one.
@@ -81,7 +81,7 @@ Every change is an event in the session's log.
 | Event type | Written when | Payload |
 |---|---|---|
 | `TURN.STATUS` | A turn starts, ends, parks, resumes or is replaced by a restart | `status`, `runId`, `stopReason` |
-| `TURN.INTERRUPT` | Someone asks the running turn to stop | `reason` |
+| `TURN.STOP` | Someone asks the running turn to stop | `reason` |
 | `TURN.QUESTION` | A turn stops to wait for an answer | `kind`, `value` |
 | `TURN.ANSWER` | The answer arrives and the turn goes on | `questionEventId`, `value` |
 
@@ -102,12 +102,12 @@ An idle session tells why its last turn ended:
 |---|---|---|
 | `END_TURN` | The turn ran to its end. | `end` |
 | `ERROR` | The turn failed. | `end` |
-| `CANCELLED` | The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no `TURN.INTERRUPT` event. | `end` |
-| `INTERRUPTED` | Someone called `interrupt`. A `TURN.INTERRUPT` event sits right before it. | `interrupt` |
+| `CANCELLED` | The client stopped listening, a cancelled stream for example. Nobody asked the session to stop, so there is no `TURN.STOP` event. | `end` |
+| `STOPPED` | Someone called `stop`. A `TURN.STOP` event sits right before it. | `stop` |
 | `REQUIRES_ACTION` | The turn is parked on a question and waits for an answer. A `TURN.QUESTION` event sits right before it. | `park` |
 | `SUPERSEDED` | A new turn of the same run replaced the turn. The `TURN.STATUS` event that starts the new turn follows right after it, so an idle session never has this reason. | `restart` |
 
-`end` refuses `INTERRUPTED`, `REQUIRES_ACTION` and `SUPERSEDED` with an `IllegalArgumentException`.
+`end` refuses `STOPPED`, `REQUIRES_ACTION` and `SUPERSEDED` with an `IllegalArgumentException`.
 Each of the three promises an event that only its own method writes.
 A session that is parked without a question could neither start nor resume.
 
@@ -125,7 +125,7 @@ stateDiagram-v2
     [*] --> Idle
     Idle --> Running : start, restart
     Running --> Running : restart
-    Running --> Idle : end, interrupt
+    Running --> Idle : end, stop
     Running --> Parked : park
     Parked --> Running : resume
 ```
@@ -137,7 +137,7 @@ stateDiagram-v2
 | `end` | Throws `TurnNoLongerRunsException`. | Ends the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
 | `park` | Throws `TurnNoLongerRunsException`. | Parks the turn, when it is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
 | `append` | Throws `TurnNoLongerRunsException`. | Appends the events, when the turn is the caller's. Otherwise throws `TurnNoLongerRunsException`. | Throws `TurnNoLongerRunsException`. |
-| `interrupt` | Records the request. | Records the request and ends the turn with `INTERRUPTED`. | Records the request. The question stays open. |
+| `stop` | Records the request. | Records the request and ends the turn with `STOPPED`. | Records the request. The question stays open. |
 | `resume` | Throws `IllegalStateException`. | Throws `TurnInProgressException`. | Records the answer and runs the turn again. |
 
 `status` and `pendingQuestion` only read.
@@ -147,7 +147,7 @@ stateDiagram-v2
 Two rules of the parked state are easy to miss:
 
 - **`start` refuses a parked session.** A new turn would leave the question open. Resume the session instead.
-- **`interrupt` does not close a question.** A parked session has no turn to stop, so the session stays parked. To close the question, resume with an answer that says the person moved on.
+- **`stop` does not close a question.** A parked session has no turn to stop, so the session stays parked. To close the question, resume with an answer that says the person moved on.
 
 ## The run id
 
@@ -158,7 +158,7 @@ The session does not interpret it.
 - **`start` and `resume` take a run id.** When you pass `null`, they generate a random UUID. The returned status carries the run id either way.
 - **`restart` requires a run id.** It replaces a running turn only when that turn has the same run id. See [starting a run again](#starting-a-run-again).
 - **`end`, `park` and `append` take the turn, not the run id.** The turn is the status that `start`, `restart` or `resume` returned. A run id may repeat, so only that status tells one turn from a later one under the same run id.
-- **`interrupt` takes no run id.** It ends whatever turn runs, so a stop button does not need to know the owner.
+- **`stop` takes no run id.** It ends whatever turn runs, so a stop button does not need to know the owner.
 - **A refused start names the owner.** `TurnInProgressException.getRunId()` returns the run id of the turn that runs.
 - **An idle session keeps the run id of its last turn**, next to the stop reason.
 
@@ -201,10 +201,10 @@ flowchart TD
     K -- yes --> L([Throw IllegalStateException])
 ```
 
-`end`, `interrupt`, `append`, `park` and `resume` follow the same loop with their own decision:
+`end`, `stop`, `append`, `park` and `resume` follow the same loop with their own decision:
 
-- **`end`** writes only while the caller's turn runs. Otherwise it writes nothing and throws `TurnNoLongerRunsException`. So a harness ends only its own turn: a late `end` never ends a later turn, and an interrupt that landed first stands.
-- **`interrupt`** writes the `TURN.INTERRUPT` event and, when a turn runs, the `TURN.STATUS` event that ends it, in one append.
+- **`end`** writes only while the caller's turn runs. Otherwise it writes nothing and throws `TurnNoLongerRunsException`. So a harness ends only its own turn: a late `end` never ends a later turn, and a stop that landed first stands.
+- **`stop`** writes the `TURN.STOP` event and, when a turn runs, the `TURN.STATUS` event that ends it, in one append.
 - **`append`** writes the caller's events only while the caller's turn runs, and no status event. See [appending within a turn](#appending-within-a-turn).
 - **`park`** and **`resume`** are described below.
 
@@ -266,7 +266,7 @@ catch (TurnNoLongerRunsException ex) {
 `TurnNoLongerRunsException` is an `IllegalStateException`, like the exception for a write that kept losing to other appends. A retry helps for that one and not for this one, so catch it first.
 It also speaks for one call only. When an earlier call failed without a known outcome, a store timeout for example, and did end the turn, the call after it throws this exception although the events are in the log. Look for them by id before recording the work again.
 
-`interrupt` takes no contributor. It is called from outside the harness, which has nothing of its own to write there.
+`stop` takes no contributor. It is called from outside the harness, which has nothing of its own to write there.
 
 The contributed events are written as one append with the service's events, so the limits of the store apply to all of them together, the record size of the Kafka store for example.
 An event the store refuses fails the transition and leaves the turn as it was: an id that is already in the log, a system message the service does not allow, or a batch that is too large.
@@ -278,7 +278,7 @@ A harness that cannot write the last events of a turn ends it without them, with
 
 Between `start` and `end`, a harness appends what its turn produces.
 A plain append through the `SessionService` knows nothing of the turn.
-When an interrupt ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.
+When a stop ends the turn while the harness works on a step, and another turn starts, such an append lands in the log of that other turn, and the messages of two turns mix.
 
 Checking `stillRuns` before the append does not close the gap: the turn can end between the check and the append.
 `append` does both in one version-checked write, like a transition:
@@ -310,7 +310,7 @@ catch (RuntimeException ex) {
 
 - **It writes only while the caller's turn runs.** Otherwise it writes nothing and throws `TurnNoLongerRunsException`, also when a later turn runs under the same run id.
 - **It writes no status event.** The turn goes on.
-- **It tells the harness of an interrupt, at the next write.** Every append reads the status. The harness learns of an interrupt only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check `turns.status(sessionId).stillRuns(turn)` first.
+- **It tells the harness of a stop, at the next write.** Every append reads the status. The harness learns of a stop only then, after the work of that step is done, and the step is dropped. Before a step with side effects or a long model call, check `turns.status(sessionId).stillRuns(turn)` first.
 - **A reply and its tool results belong in one append.** A reply with tool calls that is written alone can be left without results when the next append is refused, and the next prompt then carries unanswered tool calls.
 - **It takes any events but the turn's own**, all of the same session, like a contributor.
 - **It is optional.** A plain append still works and still needs no turn. `append` costs two reads and one write, where a plain append costs one write.
@@ -347,13 +347,13 @@ To replace a turn, `restart` writes two status events in one append:
 2. `RUNNING`, which starts the new turn.
 
 No other writer can get between the two, so the session is never idle in between.
-There is no `TURN.INTERRUPT` event, because nobody asked the turn to stop.
+There is no `TURN.STOP` event, because nobody asked the turn to stop.
 
 What to know before you use it:
 
 - **You decide that the earlier attempt is dead.** The turn service cannot tell a dead harness from a slow one. If a second request under the same run id is a duplicate for you, call `start`, which refuses it.
 - **An earlier attempt that is still alive learns of it at its next write.** Its `append`, `end` or `park` throws `TurnNoLongerRunsException`, because its turn was replaced. It stops there. It does not call `restart`, or the two attempts would keep replacing each other.
-- **Only writes through the turn service are refused.** An earlier attempt that appends through the `SessionService` still writes to the log, as after an interrupt. See "No guard on the log" [below](#what-it-does-not-do).
+- **Only writes through the turn service are refused.** An earlier attempt that appends through the `SessionService` still writes to the log, as after a stop. See "No guard on the log" [below](#what-it-does-not-do).
 - **Two restarts at the same moment both succeed.** The turn of the later one stays. The other caller learns of it at its next write.
 - **The run id is required.** It tells `restart` which running turn it may replace.
 
@@ -399,7 +399,7 @@ classDiagram
         +start(sessionId, runId) TurnStatus
         +restart(sessionId, runId) TurnStatus
         +end(sessionId, turn, StopReason) TurnStatus
-        +interrupt(sessionId, reason) TurnStatus
+        +stop(sessionId, reason) TurnStatus
         +append(sessionId, turn, events)
         +park(sessionId, turn, Question) TurnStatus
         +pendingQuestion(sessionId) SessionEvent
@@ -430,7 +430,7 @@ classDiagram
         <<enumeration>>
         END_TURN
         ERROR
-        INTERRUPTED
+        STOPPED
         CANCELLED
         REQUIRES_ACTION
         SUPERSEDED
@@ -675,7 +675,7 @@ Only the message events reach the next prompt.
 - **Name the run in the checkpoint.** A session can hold many runs. With the run id in the payload, a retry does not go on from the checkpoint of another run.
 - **A step that was not written runs again.** A retry goes on after the newest checkpoint. A step that the dead attempt started but did not write is done a second time, with its tool calls. Make such tools safe to repeat.
 - **Stop on `TurnNoLongerRunsException`.** Someone ended the turn, or a restart replaced it. The refused step is not in the log, and the harness does not write it another way.
-- **Check before a costly step.** `append` tells of an interrupt only after the work of the step is done. Before a long model call or a tool with side effects, ask `turns.status(sessionId).stillRuns(turn)`.
+- **Check before a costly step.** `append` tells of a stop only after the work of the step is done. Before a long model call or a tool with side effects, ask `turns.status(sessionId).stillRuns(turn)`.
 - **A retry of a parked run has nothing to do.** `restart` throws `TurnParkedException`: the run waits for a person, and `answer` goes on with it. Catch the exception and drop the retry.
 - **A retry of a finished run starts it again.** See [a run that already finished](#a-run-that-already-finished).
 - **Write the messages in one place.** A harness that writes its steps itself does not call the model through the Spring AI session advisors on the same session. They store the messages too, and every message would be in the log twice.
@@ -683,7 +683,7 @@ Only the message events reach the next prompt.
 ## What it does not do
 
 - **No guard on the log.** An append through the `SessionService` never needs a running turn. A harness that does not call `start` still appends its messages, also while another turn runs. So the turn status protects a session only when every harness that writes to it runs its turns through the turn service. A harness that wants its own appends guarded uses [`append`](#appending-within-a-turn).
-- **No lease.** A turn whose harness died stays `RUNNING` until someone calls `interrupt`, which ends it, or until its run is [started again](#starting-a-run-again). A later version can add a lease that lets another run take over a turn that ran too long.
+- **No lease.** A turn whose harness died stays `RUNNING` until someone calls `stop`, which ends it, or until its run is [started again](#starting-a-run-again). A later version can add a lease that lets another run take over a turn that ran too long.
 - **One answer per question.** The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.
-- **No stop by itself.** An interrupt changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own `append` or `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#interrupting-a-running-call) does this check for you.
+- **The harness does not stop by itself.** `stop` changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own `append` or `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#stopping-a-running-call) does this check for you.
 - **No transaction around it.** Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.

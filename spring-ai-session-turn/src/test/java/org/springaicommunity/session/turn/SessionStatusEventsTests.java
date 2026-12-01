@@ -50,20 +50,20 @@ class SessionStatusEventsTests {
 
 	@Test
 	void idleEventRecordsStopReason() {
-		SessionEvent event = SessionStatusEvents.idle("s", "run-1", StopReason.INTERRUPTED);
+		SessionEvent event = SessionStatusEvents.idle("s", "run-1", StopReason.STOPPED);
 
 		assertThat(event.getType()).isEqualTo(TurnEventTypes.STATUS);
 		assertThat(SessionStatusEvents.status(event)).isEqualTo(SessionStatus.IDLE);
 		assertThat(SessionStatusEvents.runId(event)).isEqualTo("run-1");
-		assertThat(SessionStatusEvents.stopReason(event)).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(SessionStatusEvents.stopReason(event)).isEqualTo(StopReason.STOPPED);
 	}
 
 	@Test
-	void interruptEventRecordsReasonWhenGiven() {
-		SessionEvent with = SessionStatusEvents.interrupt("s", "user pressed stop");
-		SessionEvent without = SessionStatusEvents.interrupt("s", null);
+	void stopEventRecordsReasonWhenGiven() {
+		SessionEvent with = SessionStatusEvents.stop("s", "user pressed stop");
+		SessionEvent without = SessionStatusEvents.stop("s", null);
 
-		assertThat(with.getType()).isEqualTo(TurnEventTypes.INTERRUPT);
+		assertThat(with.getType()).isEqualTo(TurnEventTypes.STOP);
 		assertThat(SessionStatusEvents.reason(with)).isEqualTo("user pressed stop");
 		assertThat(without.getPayload()).isEmpty();
 		assertThat(SessionStatusEvents.reason(without)).isNull();
@@ -72,15 +72,15 @@ class SessionStatusEventsTests {
 	@Test
 	void readersRejectEventsOfAnotherType() {
 		SessionEvent message = SessionEvent.builder().sessionId("s").message(new UserMessage("hi")).build();
-		SessionEvent interrupt = SessionStatusEvents.interrupt("s", null);
+		SessionEvent stop = SessionStatusEvents.stop("s", null);
 		SessionEvent status = SessionStatusEvents.running("s", "run-1");
 
 		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.status(message))
 			.withMessageContaining("not a TURN.STATUS event");
-		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.runId(interrupt));
-		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.stopReason(interrupt));
+		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.runId(stop));
+		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.stopReason(stop));
 		assertThatIllegalArgumentException().isThrownBy(() -> SessionStatusEvents.reason(status))
-			.withMessageContaining("not a TURN.INTERRUPT event");
+			.withMessageContaining("not a TURN.STOP event");
 		assertThatIllegalArgumentException().isThrownBy(() -> TurnStatus.from(message));
 	}
 

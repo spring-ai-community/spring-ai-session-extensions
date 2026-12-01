@@ -40,10 +40,10 @@ public final class TurnEventTypes {
 
 	/**
 	 * A request to stop the turn that runs on the session, recorded by
-	 * {@link TurnService#interrupt}. When a turn runs, a {@link #STATUS} event in the
-	 * same append ends it.
+	 * {@link TurnService#stop}. When a turn runs, a {@link #STATUS} event in the same
+	 * append ends it.
 	 */
-	public static final EventType INTERRUPT = EventType.of("TURN.INTERRUPT");
+	public static final EventType STOP = EventType.of("TURN.STOP");
 
 	/**
 	 * A question the turn parked on, waiting for an answer from outside: a person's

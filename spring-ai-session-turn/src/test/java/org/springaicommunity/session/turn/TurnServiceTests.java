@@ -52,7 +52,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 /**
  * The turn status of a session as {@link SessionService} projects it from the log:
  * {@link TurnService#status}, {@link TurnService#start}, {@link TurnService#end} and
- * {@link TurnService#interrupt}, on a {@link DefaultSessionService}.
+ * {@link TurnService#stop}, on a {@link DefaultSessionService}.
  *
  * @author Christian Tzolov
  */
@@ -164,18 +164,18 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void endAfterAnInterruptIsRefusedAndTheInterruptStands() {
+	void endAfterAnStopIsRefusedAndTheStopStands() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
-		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.end(this.sessionId, turn, StopReason.END_TURN))
 			.satisfies(ex -> {
 				assertThat(ex.getTurn()).isEqualTo(turn);
-				assertThat(ex.getStatus()).isEqualTo(interrupted);
+				assertThat(ex.getStatus()).isEqualTo(stopped);
 			});
 
-		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.STOPPED);
 		assertThat(this.service.getEvents(this.sessionId)).hasSize(3);
 	}
 
@@ -188,19 +188,19 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void interruptWhileATurnRunsRecordsBothEventsUnderOneVersion() {
+	void stopWhileATurnRunsRecordsBothEventsUnderOneVersion() {
 		this.turns.start(this.sessionId, "run-1");
 		long version = this.service.getEventVersion(this.sessionId);
 
-		TurnStatus status = this.turns.interrupt(this.sessionId, "user pressed stop");
+		TurnStatus status = this.turns.stop(this.sessionId, "user pressed stop");
 
 		assertThat(status.status()).isEqualTo(SessionStatus.IDLE);
 		assertThat(status.runId()).isEqualTo("run-1");
-		assertThat(status.stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(status.stopReason()).isEqualTo(StopReason.STOPPED);
 		assertThat(this.service.getEventVersion(this.sessionId)).isEqualTo(version + 1);
 		List<SessionEvent> log = this.service.getEvents(this.sessionId);
 		assertThat(log).hasSize(3);
-		assertThat(log.get(1).getType()).isEqualTo(TurnEventTypes.INTERRUPT);
+		assertThat(log.get(1).getType()).isEqualTo(TurnEventTypes.STOP);
 		assertThat(SessionStatusEvents.reason(log.get(1))).isEqualTo("user pressed stop");
 		assertThat(log.get(2).getType()).isEqualTo(TurnEventTypes.STATUS);
 		assertThat(log.get(2).getId()).isEqualTo(status.eventId());
@@ -208,16 +208,16 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void interruptWhileIdleRecordsTheRequestOnly() {
+	void stopWhileIdleRecordsTheRequestOnly() {
 		this.turns.start(this.sessionId, "run-1");
 		TurnStatus ended = this.turns.end(this.sessionId, turn(this.sessionId, "run-1"), StopReason.END_TURN);
 
-		TurnStatus status = this.turns.interrupt(this.sessionId, null);
+		TurnStatus status = this.turns.stop(this.sessionId, null);
 
 		assertThat(status).isEqualTo(ended);
 		List<SessionEvent> log = this.service.getEvents(this.sessionId);
 		assertThat(log).hasSize(3);
-		assertThat(log.get(2).getType()).isEqualTo(TurnEventTypes.INTERRUPT);
+		assertThat(log.get(2).getType()).isEqualTo(TurnEventTypes.STOP);
 		assertThat(log.get(2).getPayload()).isEmpty();
 		assertThat(this.turns.status(this.sessionId)).isEqualTo(ended);
 	}
@@ -289,19 +289,19 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void interruptThatLosesTheRaceToTheTurnsEndRecordsTheRequestOnly() {
-		// The turn ends between the interrupt's read and its write: re-evaluated, the
-		// interrupt finds no running turn and records the request alone
+	void stopThatLosesTheRaceToTheTurnsEndRecordsTheRequestOnly() {
+		// The turn ends between the stop's read and its write: re-evaluated, the
+		// stop finds no running turn and records the request alone
 		this.turns.start(this.sessionId, "run-1");
 		this.repository.onVersionRead(1,
 				() -> this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.END_TURN)));
 
-		TurnStatus status = this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus status = this.turns.stop(this.sessionId, "stop");
 
 		assertThat(status.stopReason()).isEqualTo(StopReason.END_TURN);
 		List<SessionEvent> log = this.service.getEvents(this.sessionId);
 		assertThat(log).extracting(SessionEvent::getType)
-			.containsExactly(TurnEventTypes.STATUS, TurnEventTypes.STATUS, TurnEventTypes.INTERRUPT);
+			.containsExactly(TurnEventTypes.STATUS, TurnEventTypes.STATUS, TurnEventTypes.STOP);
 	}
 
 	@Test
@@ -313,7 +313,7 @@ class TurnServiceTests {
 		this.turns.start(this.sessionId, "run-2");
 		this.service.appendMessage(this.sessionId, new UserMessage("q2"));
 		this.service.appendMessage(this.sessionId, new AssistantMessage("a2"));
-		this.turns.interrupt(this.sessionId, null);
+		this.turns.stop(this.sessionId, null);
 
 		this.service.compact(this.sessionId, request -> true, WindowCompactionStrategy.builder().lastTurns(1).build());
 
@@ -323,7 +323,7 @@ class TurnServiceTests {
 			.allMatch(event -> EventType.MESSAGE.equals(event.getType()));
 		List<SessionEvent> log = this.service.getEvents(this.sessionId);
 		assertThat(log).filteredOn(event -> TurnEventTypes.STATUS.equals(event.getType())).hasSize(4);
-		assertThat(log).filteredOn(event -> TurnEventTypes.INTERRUPT.equals(event.getType())).hasSize(1);
+		assertThat(log).filteredOn(event -> TurnEventTypes.STOP.equals(event.getType())).hasSize(1);
 		CompactionBoundary boundary = CompactionBoundary.newest(log);
 		assertThat(boundary).isNotNull();
 		assertThat(boundary.coveredEventCount()).isEqualTo(2);
@@ -334,16 +334,16 @@ class TurnServiceTests {
 		assertThat(boundary.pinnedEventIds()).doesNotContainAnyElementsOf(statusIds);
 		assertThat(boundary.preservedEventIds()).doesNotContainAnyElementsOf(statusIds);
 		// The status still reads after the compaction
-		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.INTERRUPTED);
+		assertThat(this.turns.status(this.sessionId).stopReason()).isEqualTo(StopReason.STOPPED);
 	}
 
 	@Test
 	void lateEndNeverEndsALaterTurnUnderTheSameRunId() {
 		TurnStatus first = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "stop");
+		this.turns.stop(this.sessionId, "stop");
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
-		// The interrupted turn's harness ends its turn late
+		// The stopped turn's harness ends its turn late
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.end(this.sessionId, first, StopReason.END_TURN))
 			.withMessageContaining("RUNNING, a later turn of the same run")
@@ -358,7 +358,7 @@ class TurnServiceTests {
 	@Test
 	void lateParkNeverParksALaterTurnUnderTheSameRunId() {
 		TurnStatus first = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "stop");
+		this.turns.stop(this.sessionId, "stop");
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
@@ -382,17 +382,17 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void endRefusesTheReasonsThatParkAndInterruptWrite() {
+	void endRefusesTheReasonsThatParkAndStopWrite() {
 		TurnStatus started = this.turns.start(this.sessionId, "run-1");
 
 		// Parked without a question, the session could neither start nor resume
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.REQUIRES_ACTION))
 			.withMessageContaining("park");
-		// Interrupted without a request, the log would not say who asked
+		// Stopped without a request, the log would not say who asked
 		assertThatIllegalArgumentException()
-			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.INTERRUPTED))
-			.withMessageContaining("interrupt");
+			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.STOPPED))
+			.withMessageContaining("stop");
 		// Superseded without the turn that replaces it, the session would be idle
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.SUPERSEDED))
@@ -540,10 +540,10 @@ class TurnServiceTests {
 	void restartThatLosesTheRaceToAnotherRunIsRefusedAndReplacesNothing() {
 		this.turns.start(this.sessionId, "run-1");
 		// After the restart read the dead turn and before it writes, the turn is
-		// interrupted and another run starts: the write is refused, and the new read
+		// stopped and another run starts: the write is refused, and the new read
 		// finds a turn that is not the run's own
 		this.repository.onWrite(1, () -> {
-			this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.INTERRUPTED));
+			this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.STOPPED));
 			this.store.appendEvent(SessionStatusEvents.running(this.sessionId, "run-2"));
 		});
 
@@ -551,7 +551,7 @@ class TurnServiceTests {
 			.isThrownBy(() -> this.turns.restart(this.sessionId, "run-1"))
 			.satisfies(ex -> assertThat(ex.getRunId()).isEqualTo("run-2"));
 
-		assertThat(statuses()).containsExactly("RUNNING", "IDLE INTERRUPTED", "RUNNING");
+		assertThat(statuses()).containsExactly("RUNNING", "IDLE STOPPED", "RUNNING");
 		assertThat(this.turns.status(this.sessionId).isRunning("run-2")).isTrue();
 	}
 
@@ -571,16 +571,16 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void appendAfterAnInterruptIsRefusedAndWritesNothing() {
+	void appendAfterAnStopIsRefusedAndWritesNothing() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
-		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 		int writes = this.repository.casWrites.get();
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of(message("a1"))))
 			.satisfies(ex -> {
 				assertThat(ex.getTurn()).isEqualTo(turn);
-				assertThat(ex.getStatus()).isEqualTo(interrupted);
+				assertThat(ex.getStatus()).isEqualTo(stopped);
 			});
 
 		assertThat(this.repository.casWrites).hasValue(writes);
@@ -590,10 +590,10 @@ class TurnServiceTests {
 	@Test
 	void appendNeverWritesIntoALaterTurnUnderTheSameRunId() {
 		TurnStatus first = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "stop");
+		this.turns.stop(this.sessionId, "stop");
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
-		// The interrupted turn's harness finishes its step late
+		// The stopped turn's harness finishes its step late
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.append(this.sessionId, first, List.of(message("late"))))
 			.satisfies(ex -> assertThat(ex.getStatus()).isEqualTo(second));
@@ -603,21 +603,21 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void appendThatAnInterruptOvertakesIsRefusedAndWritesNothing() {
+	void appendThatAnStopOvertakesIsRefusedAndWritesNothing() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
-		// The interrupt lands after the append read the status and before it writes: a
+		// The stop lands after the append read the status and before it writes: a
 		// check before a plain append would have passed
 		this.repository.onWrite(1, () -> {
-			this.store.appendEvent(SessionStatusEvents.interrupt(this.sessionId, "stop"));
-			this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.INTERRUPTED));
+			this.store.appendEvent(SessionStatusEvents.stop(this.sessionId, "stop"));
+			this.store.appendEvent(SessionStatusEvents.idle(this.sessionId, "run-1", StopReason.STOPPED));
 		});
 		int writes = this.repository.casWrites.get();
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.append(this.sessionId, turn, List.of(message("a1"))))
-			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.INTERRUPTED));
+			.satisfies(ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.STOPPED));
 
-		// One write was tried and refused; the fresh read then saw the interrupt
+		// One write was tried and refused; the fresh read then saw the stop
 		assertThat(this.repository.casWrites).hasValue(writes + 1);
 		assertThat(this.service.getActiveMessages(this.sessionId)).isEmpty();
 	}
@@ -778,17 +778,17 @@ class TurnServiceTests {
 			.isThrownBy(() -> this.turns.start(this.sessionId, "run-2", counting));
 		assertThatExceptionOfType(TurnInProgressException.class)
 			.isThrownBy(() -> this.turns.restart(this.sessionId, "run-2", counting));
-		// The turn was interrupted: its own end and park write nothing, and say so
-		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
+		// The turn was stopped: its own end and park write nothing, and say so
+		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.end(this.sessionId, turn, StopReason.END_TURN, counting))
 			.satisfies(ex -> {
 				assertThat(ex.getSessionId()).isEqualTo(this.sessionId);
 				assertThat(ex.getTurn()).isEqualTo(turn);
-				assertThat(ex.getStatus()).isEqualTo(interrupted);
+				assertThat(ex.getStatus()).isEqualTo(stopped);
 			})
 			.withMessageContaining("run-1")
-			.withMessageContaining("IDLE with INTERRUPTED");
+			.withMessageContaining("IDLE with STOPPED");
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
 			.isThrownBy(() -> this.turns.park(this.sessionId, turn, new Question("approval", "Ship it?"), counting));
 		// The session is not parked: a resume is refused
@@ -802,7 +802,7 @@ class TurnServiceTests {
 	@Test
 	void lateEndIsNotTakenForTheEndOfALaterTurn() {
 		TurnStatus first = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "stop");
+		this.turns.stop(this.sessionId, "stop");
 		// Another harness runs a turn of its own to the same end
 		TurnStatus second = this.turns.start(this.sessionId, "run-2");
 		TurnStatus secondEnded = this.turns.end(this.sessionId, second, StopReason.END_TURN);
@@ -824,7 +824,7 @@ class TurnServiceTests {
 	@Test
 	void lateEndWithAContributorNeverEndsALaterTurnUnderTheSameRunId() {
 		TurnStatus first = this.turns.start(this.sessionId, "run-1");
-		this.turns.interrupt(this.sessionId, "stop");
+		this.turns.stop(this.sessionId, "stop");
 		TurnStatus second = this.turns.start(this.sessionId, "run-1");
 
 		assertThatExceptionOfType(TurnNoLongerRunsException.class)
@@ -840,8 +840,8 @@ class TurnServiceTests {
 	@Test
 	void turnNoLongerRunsExceptionIsSerializableWithItsStatuses() throws Exception {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
-		TurnStatus interrupted = this.turns.interrupt(this.sessionId, "stop");
-		TurnNoLongerRunsException thrown = new TurnNoLongerRunsException(this.sessionId, turn, interrupted);
+		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
+		TurnNoLongerRunsException thrown = new TurnNoLongerRunsException(this.sessionId, turn, stopped);
 
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
@@ -855,7 +855,7 @@ class TurnServiceTests {
 		assertThat(read).hasMessage(thrown.getMessage());
 		assertThat(read.getSessionId()).isEqualTo(this.sessionId);
 		assertThat(read.getTurn()).isEqualTo(turn);
-		assertThat(read.getStatus()).isEqualTo(interrupted);
+		assertThat(read.getStatus()).isEqualTo(stopped);
 	}
 
 	@Test

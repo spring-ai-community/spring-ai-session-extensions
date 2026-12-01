@@ -21,13 +21,13 @@ package org.springaicommunity.session.turn;
  * {@link TurnService#resume} when the session is busy: a turn already runs on it, under
  * the run id this exception carries. Nothing is written and nothing is queued; the
  * session keeps the turn it has. The caller decides what a busy session means for it:
- * fail the call, retry later, or {@link TurnService#interrupt interrupt} the running turn
- * and start again.
+ * fail the call, retry later, or {@link TurnService#stop stop} the running turn and start
+ * again.
  * <p>
  * Not thrown for anything else. A start that fails because concurrent appends kept
  * overtaking its write, while no turn was running, throws an
- * {@link IllegalStateException} instead, so a handler that interrupts the busy turn never
- * interrupts an idle session.
+ * {@link IllegalStateException} instead, so a handler that stops the busy turn never
+ * stops an idle session.
  *
  * @author Christian Tzolov
  * @since 0.11.0

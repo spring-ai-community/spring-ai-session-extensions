@@ -35,7 +35,7 @@ public enum SessionStatus {
 
 	/**
 	 * A turn runs on the session, under the run id the status names, until that run ends
-	 * it or an {@link TurnService#interrupt} does.
+	 * it or a {@link TurnService#stop} does.
 	 */
 	RUNNING
 
