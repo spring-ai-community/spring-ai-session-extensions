@@ -28,7 +28,7 @@ import org.springframework.util.Assert;
  * {@link Answer} comes in its own event when the turn resumes
  * ({@link TurnService#resume}).
  * <p>
- * The question goes from the turn to the outside and waits for an answer. An
+ * The question goes from the turn to the outside and waits for an answer. A
  * {@link TurnEventTypes#STOP} goes the other way, from the outside into the turn, and
  * waits for nothing. The two are different events for that reason.
  *

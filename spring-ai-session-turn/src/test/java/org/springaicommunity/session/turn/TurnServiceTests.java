@@ -164,7 +164,7 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void endAfterAnStopIsRefusedAndTheStopStands() {
+	void endAfterAStopIsRefusedAndTheStopStands() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 
@@ -392,7 +392,7 @@ class TurnServiceTests {
 		// Stopped without a request, the log would not say who asked
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.STOPPED))
-			.withMessageContaining("stop");
+			.withMessageContaining("call stop instead");
 		// Superseded without the turn that replaces it, the session would be idle
 		assertThatIllegalArgumentException()
 			.isThrownBy(() -> this.turns.end(this.sessionId, started, StopReason.SUPERSEDED))
@@ -571,7 +571,7 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void appendAfterAnStopIsRefusedAndWritesNothing() {
+	void appendAfterAStopIsRefusedAndWritesNothing() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		TurnStatus stopped = this.turns.stop(this.sessionId, "stop");
 		int writes = this.repository.casWrites.get();
@@ -603,7 +603,7 @@ class TurnServiceTests {
 	}
 
 	@Test
-	void appendThatAnStopOvertakesIsRefusedAndWritesNothing() {
+	void appendThatAStopOvertakesIsRefusedAndWritesNothing() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		// The stop lands after the append read the status and before it writes: a
 		// check before a plain append would have passed

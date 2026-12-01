@@ -21,9 +21,9 @@ import org.springaicommunity.session.turn.TurnStatus;
 /**
  * Thrown by the {@link TurnStopAdvisor} before a model round when the call's turn no
  * longer runs, because a {@link org.springaicommunity.session.turn.TurnService#stop stop}
- * ended it. The exception unwinds the tool-calling loop. The {@link TurnStatusAdvisor}
- * outside the loop finds the turn already ended and leaves the status alone, so the stop
- * stands.
+ * ended it or a restart of its run replaced it. {@link #getStatus()} tells which. The
+ * exception unwinds the tool-calling loop. The {@link TurnStatusAdvisor} outside the loop
+ * finds the turn already ended and leaves the status alone, so the stop stands.
  * <p>
  * Catch it around {@code ChatClient.call()} to decide what a stopped turn means for the
  * application. With {@code stream()} it arrives as the error signal of the {@code Flux}.

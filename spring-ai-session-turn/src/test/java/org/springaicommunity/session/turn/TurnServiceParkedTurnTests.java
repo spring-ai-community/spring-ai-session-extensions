@@ -127,7 +127,7 @@ class TurnServiceParkedTurnTests {
 	}
 
 	@Test
-	void parkAfterAnStopIsRefusedAndTheStopStands() {
+	void parkAfterAStopIsRefusedAndTheStopStands() {
 		TurnStatus turn = this.turns.start(this.sessionId, "run-1");
 		this.turns.stop(this.sessionId, "user pressed stop");
 

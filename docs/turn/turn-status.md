@@ -66,7 +66,7 @@ When that turn no longer runs, because a stop ended it for example, `end` writes
 From anywhere else, a UI or another instance:
 
 ```java
-turns.status(sessionId);                          // RUNNING under run-7, or IDLE with a stop reason
+turns.status(sessionId);                     // RUNNING under run-7, or IDLE with a stop reason
 turns.stop(sessionId, "user pressed stop");  // ends the running turn
 ```
 
@@ -471,7 +471,7 @@ classDiagram
 
 ## A turn that waits for a person
 
-A turn can stop to ask a person something and go on later with the answer, on any instance, after any delay.
+A turn can pause to ask a person something and go on later with the answer, on any instance, after any delay.
 The built-in kind of question is a tool confirmation: a tool call that needs a person's decision.
 A harness can also park on a question of its own kind.
 
@@ -687,3 +687,21 @@ Only the message events reach the next prompt.
 - **One answer per question.** The answer decides every tool call of the question at once. An application that collects decisions one by one holds them until it has all.
 - **The harness does not stop by itself.** `stop` changes the status. The harness that runs the turn learns of it when it reads the status, between two model calls for example, or when its own `append` or `end` throws `TurnNoLongerRunsException`. Check with `turns.status(sessionId).stillRuns(turn)`. The [`ChatClient` binding](chat-client.md#stopping-a-running-call) does this check for you.
 - **No transaction around it.** Run the turn service outside a surrounding transaction. Inside one with repeatable read isolation, the version read does not see what another writer committed, and every attempt fails.
+
+## Upgrading from 0.11.0
+
+0.12.0 renames the stop from outside, which 0.11.0 called an interrupt:
+
+| 0.11.0 | 0.12.0 |
+|---|---|
+| `TurnService#interrupt` | `TurnService#stop` |
+| `StopReason.INTERRUPTED` | `StopReason.STOPPED` |
+| `TurnEventTypes.INTERRUPT`, the `TURN.INTERRUPT` event | `TurnEventTypes.STOP`, the `TURN.STOP` event |
+| `SessionStatusEvents#interrupt` | `SessionStatusEvents#stop` |
+| `TurnInterruptAdvisor` | `TurnStopAdvisor` |
+| `TurnInterruptedException` | `TurnStoppedException` |
+| `TurnAdvisors.Builder#interruptible` | `TurnAdvisors.Builder#stoppable` |
+
+The log stores these names, and neither version reads the other's.
+0.12.0 fails on a session whose last turn 0.11.0 ended with `INTERRUPTED`, and 0.11.0 fails on one that 0.12.0 ended with `STOPPED`.
+So do not run the two versions on the same sessions.

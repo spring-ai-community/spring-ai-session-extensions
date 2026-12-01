@@ -410,7 +410,7 @@ public final class TurnService {
 	 * nothing. It is an {@link IllegalStateException} that a retry cannot cure, so catch
 	 * it before that type
 	 * @throws IllegalStateException if the write kept losing to other appends; the turn
-	 * still runs, so the harness retries the call or leaves the turn to an {@link #stop}
+	 * still runs, so the harness retries the call or leaves the turn to a {@link #stop}
 	 * @throws IllegalArgumentException if the stop reason is one that {@link #park},
 	 * {@link #stop} or {@link #restart} writes, whether the turn still runs or not;
 	 * nothing is written
@@ -477,7 +477,7 @@ public final class TurnService {
 	}
 
 	/**
-	 * Asks the turn that runs on the session to stop, and ends it. Appends an
+	 * Asks the turn that runs on the session to stop, and ends it. Appends a
 	 * {@link TurnEventTypes#STOP} event that records the request and, when a turn runs, a
 	 * {@link TurnEventTypes#STATUS} event that ends it with {@link StopReason#STOPPED},
 	 * both in one append so that the request and the transition land together. When no

@@ -320,7 +320,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	}
 
 	/**
-	 * Ends the turn; best-effort, since the call's outcome stands. A turn that an stop
+	 * Ends the turn; best-effort, since the call's outcome stands. A turn that a stop
 	 * ended first stays as the stop left it.
 	 */
 	private void end(String sessionId, TurnStatus turn, StopReason stopReason) {
