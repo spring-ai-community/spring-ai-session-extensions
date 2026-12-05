@@ -1,0 +1,13 @@
+# Spring AI Session MongoDB
+
+A MongoDB-based `SessionRepository` for the Spring AI session: sessions and their events are kept in two MongoDB collections.
+It lets a team that already runs MongoDB keep agent memory there, with no extra database.
+It works with `DefaultSessionService` and the session advisors unchanged, and passes the same contract suite as the JDBC store.
+
+[MongoDB Session Repository](../../docs/session-repositories/mongodb.md) explains how it works, how to use it, and its guarantees and limits.
+
+```shell
+./mvnw verify -pl session-repositories/spring-ai-session-mongodb -am
+```
+
+The tests start MongoDB with Testcontainers, so a Docker daemon must be running.
