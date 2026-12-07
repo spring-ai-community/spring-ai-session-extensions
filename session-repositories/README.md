@@ -10,6 +10,7 @@ The layout follows Spring AI, which keeps its JDBC store in `session-repositorie
 | Store | Module | Docs |
 |---|---|---|
 | Kafka | [`spring-ai-session-kafka`](spring-ai-session-kafka) | [Kafka Session Repository](../docs/session-repositories/kafka.md) |
+| MongoDB | [`spring-ai-session-mongodb`](spring-ai-session-mongodb) | [MongoDB Session Repository](../docs/session-repositories/mongodb.md) |
 
 ## Path to Spring AI
 
