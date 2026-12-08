@@ -177,6 +177,127 @@ class TurnStatusAdvisorTests {
 	}
 
 	@Test
+	void callsJoinOneTurnAndLeaveItForTheCallerToEnd() {
+		TurnStatus turn = startCallerTurn();
+		this.model.thenAnswer("The plan.").thenAnswer("The summary.");
+
+		ChatClientResponse first = this.client.prompt()
+			.user("Plan")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.call()
+			.chatClientResponse();
+		assertThat(first.context().get(TurnStatusAdvisor.RUN_ID_CONTEXT_KEY)).isEqualTo(turn.runId());
+		assertThat(this.turns.status(SESSION_ID).stillRuns(turn)).isTrue();
+
+		ChatClientResponse last = this.client.prompt()
+			.user("Summarize")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.stream()
+			.chatClientResponse()
+			.blockLast(Duration.ofSeconds(5));
+		assertThat(last).isNotNull();
+		assertThat(last.context().get(TurnStatusAdvisor.RUN_ID_CONTEXT_KEY)).isEqualTo(turn.runId());
+		assertThat(this.turns.status(SESSION_ID).stillRuns(turn)).isTrue();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(1);
+		assertThat(log()).containsExactly("Plan", "The plan.", "Summarize", "The summary.");
+
+		this.turns.end(SESSION_ID, turn, StopReason.END_TURN);
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(2);
+	}
+
+	@Test
+	void cannotJoinAnEndedTurnEvenWhenItsRunIdIsReused() {
+		TurnStatus ended = startCallerTurn();
+		this.turns.end(SESSION_ID, ended, StopReason.END_TURN);
+		assertThatThrownBy(() -> this.client.prompt()
+			.user("Too late")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, ended))
+			.call()
+			.content()).isInstanceOfSatisfying(TurnStoppedException.class,
+					ex -> assertThat(ex.getStatus().stopReason()).isEqualTo(StopReason.END_TURN));
+
+		TurnStatus replacement = this.turns.start(SESSION_ID, ended.runId());
+		assertThatThrownBy(() -> this.client.prompt()
+			.user("Still too late")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, ended))
+			.stream()
+			.content()
+			.blockLast(Duration.ofSeconds(5))).isInstanceOfSatisfying(TurnStoppedException.class,
+					ex -> assertThat(ex.getStatus().stillRuns(replacement)).isTrue());
+		assertThat(this.model.prompts()).isEmpty();
+		assertThat(log()).isEmpty();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(3);
+	}
+
+	@Test
+	void joinedCallLeavesToolConfirmationForTheCaller() {
+		TurnStatus turn = startCallerTurn();
+		this.model.thenCall("c1", "Paris");
+
+		ChatResponse response = this.client.prompt()
+			.user("Weather in Paris?")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.call()
+			.chatResponse();
+
+		assertThat(ToolCallDecisions.awaitingDecision(response)).containsExactly("c1");
+		assertThat(this.ran).isEmpty();
+		assertThat(this.turns.status(SESSION_ID).stillRuns(turn)).isTrue();
+		assertThat(this.turns.pendingQuestion(SESSION_ID)).isNull();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(1);
+	}
+
+	@Test
+	void joinedCallCannotAlsoAnswerAParkedTurn() {
+		TurnStatus turn = startCallerTurn();
+
+		assertThatThrownBy(() -> decide(ToolCallDecisions.of(ToolCallDecision.allow("c1")))
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.call()
+			.content()).isInstanceOf(IllegalArgumentException.class)
+			.hasMessageContaining("cannot answer a parked turn");
+		assertThat(this.model.prompts()).isEmpty();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(1);
+	}
+
+	@Test
+	void failedJoinedCallLeavesTheTurnRunning() {
+		TurnStatus turn = startCallerTurn();
+		this.model.then(prompt -> {
+			throw new IllegalStateException("model down");
+		});
+
+		assertThatThrownBy(() -> this.client.prompt()
+			.user("Hi")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.call()
+			.content()).hasMessageContaining("model down");
+		assertThat(this.turns.status(SESSION_ID).stillRuns(turn)).isTrue();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(1);
+	}
+
+	@Test
+	void cancelledJoinedStreamLeavesTheTurnRunning() {
+		TurnStatus turn = startCallerTurn();
+		this.model.thenAnswer("Hello.");
+		ChatClient client = ChatClient.builder(this.model)
+			.defaultAdvisors(TurnAdvisors.builder(this.sessionService).scheduler(Schedulers.immediate()).build())
+			.build();
+
+		client.prompt()
+			.user("Hi")
+			.advisors(TurnStatusAdvisor.join(SESSION_ID, turn))
+			.stream()
+			.chatClientResponse()
+			.take(1)
+			.blockLast(Duration.ofSeconds(5));
+
+		assertThat(this.model.prompts()).hasSize(1);
+		assertThat(this.turns.status(SESSION_ID).stillRuns(turn)).isTrue();
+		assertThat(events(TurnEventTypes.STATUS)).hasSize(1);
+	}
+
+	@Test
 	void failedCallEndsTurnWithError() {
 		this.model.then(prompt -> {
 			throw new IllegalStateException("model down");
@@ -607,6 +728,11 @@ class TurnStatusAdvisorTests {
 	}
 
 	// --- helpers
+
+	private TurnStatus startCallerTurn() {
+		this.sessionService.create(CreateSessionRequest.builder().id(SESSION_ID).build());
+		return this.turns.start(SESSION_ID, "caller-run");
+	}
 
 	private static void awaitQuietly(CountDownLatch latch) {
 		try {

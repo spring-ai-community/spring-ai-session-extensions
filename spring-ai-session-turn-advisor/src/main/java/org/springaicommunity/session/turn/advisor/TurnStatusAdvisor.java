@@ -60,9 +60,10 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /**
- * Runs each {@code ChatClient} call as a turn of the session, with the
- * {@link TurnService}. The advisor sits outside the Spring AI session advisors (order
- * {@link #DEFAULT_ORDER}) and leaves them as they are.
+ * Runs each {@code ChatClient} call as a turn of the session by default, or joins a turn
+ * the caller already holds with {@link #join}. It uses the {@link TurnService}. The
+ * advisor sits outside the Spring AI session advisors (order {@link #DEFAULT_ORDER}) and
+ * leaves them as they are. When the advisor manages the turn:
  * <ul>
  * <li>Before the call it starts the turn. A session on which a turn runs refuses the call
  * with {@link TurnInProgressException}.</li>
@@ -129,6 +130,8 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	 */
 	public static final String ABANDONED_DENY_MESSAGE = "The tool call was not run: the user moved on without deciding on it.";
 
+	private static final String JOIN_TURN_CONTEXT_KEY = "session_join_turn";
+
 	private static final Logger logger = LoggerFactory.getLogger(TurnStatusAdvisor.class);
 
 	private static final ContextSnapshotFactory CONTEXT_SNAPSHOTS = ContextSnapshotFactory.builder().build();
@@ -188,6 +191,25 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 		return advisors -> advisors.param(RUN_ID_CONTEXT_KEY, runId);
 	}
 
+	/**
+	 * Joins the turn the caller holds: {@code .advisors(TurnStatusAdvisor.join(sessionId,
+	 * turn))}. The call uses the joined turn's run id and leaves its lifecycle to the
+	 * caller, including when the call fails, is cancelled or returns a tool confirmation.
+	 * A turn that no longer runs is refused with {@link TurnStoppedException}.
+	 * @param sessionId the session that holds the turn
+	 * @param turn the running status returned by the turn service
+	 * @return the advisor parameters of the request
+	 * @since 0.13.0
+	 */
+	public static Consumer<ChatClient.AdvisorSpec> join(String sessionId, TurnStatus turn) {
+		Assert.notNull(turn, "turn must not be null");
+		Consumer<ChatClient.AdvisorSpec> session = SessionAdvisors.session(sessionId);
+		return advisors -> {
+			session.accept(advisors);
+			advisors.param(JOIN_TURN_CONTEXT_KEY, turn);
+		};
+	}
+
 	@Override
 	public String getName() {
 		return "TurnStatusAdvisor";
@@ -205,7 +227,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 		String sessionId = SessionContexts.sessionId(request.context());
 		Turn turn = begin(sessionId, request);
 		if (turn.directResponse() != null) {
-			end(sessionId, turn.status(), StopReason.END_TURN);
+			end(sessionId, turn, StopReason.END_TURN);
 			return response(turn.directResponse(), turn);
 		}
 		ChatClientResponse response;
@@ -214,10 +236,10 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 		}
 		catch (RuntimeException ex) {
 			// A no-op when a stop ended the turn first: the stop stands
-			end(sessionId, turn.status(), StopReason.ERROR);
+			end(sessionId, turn, StopReason.ERROR);
 			throw ex;
 		}
-		complete(sessionId, turn.status(), ToolCallDecisions.awaitingDecision(response.chatResponse()));
+		complete(sessionId, turn, ToolCallDecisions.awaitingDecision(response.chatResponse()));
 		return response.mutate().context(RUN_ID_CONTEXT_KEY, turn.runId()).build();
 	}
 
@@ -250,12 +272,21 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	}
 
 	/**
-	 * Begins the call's turn: starts it, or resumes the parked session with the request's
-	 * decisions, or with every call denied when the request brings new text instead. The
-	 * request is checked before anything is written.
+	 * Begins the call's turn: joins the caller's turn, starts a new one, or resumes the
+	 * parked session with the request's decisions or new text. The request is checked
+	 * before anything is written.
 	 */
 	private Turn begin(String sessionId, ChatClientRequest request) {
 		ToolCallDecisions decisions = decisions(sessionId, request);
+		if (request.context().get(JOIN_TURN_CONTEXT_KEY) instanceof TurnStatus joined) {
+			Assert.isNull(decisions, "A request that joins a turn cannot answer a parked turn");
+			TurnStatus current = this.turns.status(sessionId);
+			if (!current.stillRuns(joined)) {
+				throw new TurnStoppedException(sessionId, current);
+			}
+			return new Turn(current, forwarded(request, current), null, true);
+		}
+
 		String runId = runId(request);
 		if (decisions != null) {
 			// Decisions are for a session that exists and is parked: nothing is created
@@ -277,7 +308,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 
 		try {
 			TurnStatus started = this.turns.start(sessionId, runId);
-			return new Turn(started, forwarded(request, started), null);
+			return new Turn(started, forwarded(request, started), null, false);
 		}
 		catch (TurnParkedException ex) {
 			// New text on a parked session: the open tool calls are denied, the text goes
@@ -288,11 +319,14 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	}
 
 	private static Turn resumed(ChatClientRequest request, ToolConfirmationResume.Resumed resumed) {
-		return new Turn(resumed.turn(), forwarded(request, resumed.turn()), resumed.directResponse());
+		return new Turn(resumed.turn(), forwarded(request, resumed.turn()), resumed.directResponse(), false);
 	}
 
-	/** Parks the turn on the calls awaiting a decision, or ends it. */
-	private void complete(String sessionId, TurnStatus turn, List<String> awaiting) {
+	/** Parks or ends a turn managed by this advisor. */
+	private void complete(String sessionId, Turn turn, List<String> awaiting) {
+		if (turn.callerOwned()) {
+			return;
+		}
 		if (awaiting.isEmpty()) {
 			end(sessionId, turn, StopReason.END_TURN);
 			return;
@@ -306,7 +340,7 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 			}
 			ToolConfirmationQuestion question = ToolConfirmationQuestion.of(tail.event().getId(), tail.reply(),
 					awaiting);
-			this.turns.park(sessionId, turn, question.toQuestion());
+			this.turns.park(sessionId, turn.status(), question.toQuestion());
 		}
 		catch (TurnNoLongerRunsException ex) {
 			// A stop ended the turn first: it stays as the stop left it
@@ -320,12 +354,14 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	}
 
 	/**
-	 * Ends the turn; best-effort, since the call's outcome stands. A turn that a stop
-	 * ended first stays as the stop left it.
+	 * Ends a turn managed by this advisor. The call's outcome and an earlier stop stand.
 	 */
-	private void end(String sessionId, TurnStatus turn, StopReason stopReason) {
+	private void end(String sessionId, Turn turn, StopReason stopReason) {
+		if (turn.callerOwned()) {
+			return;
+		}
 		try {
-			this.turns.end(sessionId, turn, stopReason);
+			this.turns.end(sessionId, turn.status(), stopReason);
 		}
 		catch (TurnNoLongerRunsException ex) {
 			// Expected after a stop, which stands
@@ -379,11 +415,13 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 	/**
 	 * A call's turn.
 	 *
-	 * @param status the turn: the status its start or resume returned
+	 * @param status the running status of the turn
 	 * @param request the request to forward, with the turn's run id and id in its context
 	 * @param directResponse the response to return without running the chain
+	 * @param callerOwned whether the caller manages the turn's lifecycle
 	 */
-	private record Turn(TurnStatus status, ChatClientRequest request, @Nullable ChatResponse directResponse) {
+	private record Turn(TurnStatus status, ChatClientRequest request, @Nullable ChatResponse directResponse,
+			boolean callerOwned) {
 
 		String runId() {
 			return Objects.requireNonNull(this.status.runId(), "a running turn has a run id");
@@ -472,13 +510,13 @@ public final class TurnStatusAdvisor implements CallAdvisor, StreamAdvisor {
 				return;
 			}
 			if (stopReason != null) {
-				end(this.sessionId, begun.status(), stopReason);
+				end(this.sessionId, begun, stopReason);
 			}
 			else if (this.streamDone) {
-				complete(this.sessionId, begun.status(), this.awaiting.get());
+				complete(this.sessionId, begun, this.awaiting.get());
 			}
 			else {
-				end(this.sessionId, begun.status(), StopReason.CANCELLED);
+				end(this.sessionId, begun, StopReason.CANCELLED);
 			}
 		}
 

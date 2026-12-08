@@ -1,6 +1,6 @@
 # Turns in the ChatClient
 
-`spring-ai-session-turn-advisor` runs every `ChatClient` call as a turn, with the [turn service](turn-status.md).
+`spring-ai-session-turn-advisor` runs each `ChatClient` call as a turn by default, with the [turn service](turn-status.md).
 It starts the turn before the call and ends it after.
 When the tool loop pauses on a tool call that needs a confirmation, it parks the turn instead of ending it.
 A later call with the person's decisions resumes it, on any instance.
@@ -97,6 +97,36 @@ chatClient.prompt()
 ```
 
 The paused response has the same run id in its context, under `TurnStatusAdvisor.RUN_ID_CONTEXT_KEY`, for a caller that still holds it.
+
+## Joining a turn the caller holds
+
+An application can start a turn itself and use it for several calls, such as planning and summarizing:
+
+```java
+TurnStatus turn = turns.start(sessionId, runId);
+
+String plan = chatClient.prompt()
+    .user("Plan the work")
+    .advisors(TurnStatusAdvisor.join(sessionId, turn))
+    .call()
+    .content();
+
+String summary = chatClient.prompt()
+    .user("Summarize the plan")
+    .advisors(TurnStatusAdvisor.join(sessionId, turn))
+    .call()
+    .content();
+
+turns.end(sessionId, turn, StopReason.END_TURN);
+```
+
+The joined call uses the turn's run id. If that turn ended or was replaced, the advisor throws `TurnStoppedException` before forwarding the request, even when the replacement has the same run id.
+The stop check inside the tool loop also uses the joined turn's id.
+
+The caller manages the turn's lifecycle, including failures and stream cancellation.
+When a joined call returns tool calls awaiting confirmation, the caller can park the turn using the stored reply.
+A request that answers a parked turn uses `decisions` by itself.
+The Spring AI session advisors still store messages and apply their configured compaction policy to each call.
 
 ## It wraps the Spring AI advisors
 
@@ -226,6 +256,8 @@ So an allowed call runs at most once, and a failure never runs it a second time.
 
 ## What the `TurnStatusAdvisor` decides on each call
 
+The flow below applies to calls whose turn the advisor manages. A call that [joins a turn](#joining-a-turn-the-caller-holds) checks that the turn still runs and forwards the request.
+
 ```mermaid
 flowchart TD
     A([A call arrives]) --> R{Does another turn run?}
@@ -251,7 +283,9 @@ These requests are refused, and nothing is written:
 
 | Request | Exception |
 |---|---|
-| Any call while another turn runs on the session | `TurnInProgressException` |
+| A call without `join` while a turn runs on the session | `TurnInProgressException` |
+| A call joining a turn that no longer runs on the session | `TurnStoppedException` |
+| Decisions together with `join` | `IllegalArgumentException` |
 | Decisions on a session that is not parked, or that does not exist | `IllegalStateException` |
 | Decisions on a session parked on a question of another kind, or whose paused reply is no longer its newest message | `IllegalStateException` |
 | Decisions for a question another caller answered first | `IllegalStateException`, or `TurnInProgressException` while that caller's turn runs |
@@ -323,7 +357,8 @@ You can also build the three parts yourself, with `TurnStatusAdvisor.builder`, `
 
 ## Streaming
 
-A streamed call works the same way.
+A streamed call can join the caller's turn in the same way as a synchronous call.
+When the advisor manages the turn, it also handles the outcome of the stream.
 A streamed pause ends on a last chunk that names the calls awaiting a decision, and the advisor parks the turn when the stream completes.
 A stream that fails ends the turn with `ERROR`.
 A stream the client cancels ends it with `CANCELLED`, also when the client leaves while the turn is still starting.
