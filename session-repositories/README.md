@@ -7,9 +7,9 @@ The layout follows Spring AI, which keeps its JDBC store in `session-repositorie
 
 ## Stores
 
-| Store | Module | Docs |
-|---|---|---|
-| Kafka | [`spring-ai-session-kafka`](spring-ai-session-kafka) | [Kafka Session Repository](../docs/session-repositories/kafka.md) |
+| Store | Module | Spring Boot starter | Docs |
+|---|---|---|---|
+| Kafka | [`spring-ai-session-kafka`](spring-ai-session-kafka) | [`spring-ai-starter-model-session-kafka`](../starters/spring-ai-starter-model-session-kafka) | [Kafka Session Repository](../docs/session-repositories/kafka.md) |
 
 ## Path to Spring AI
 
@@ -29,4 +29,5 @@ Those four come first here.
 - **Contract tests:** subclass `AbstractSessionRepositoryContractTests` from `org.springframework.ai:spring-ai-test`, with test scope.
   These are the tests Spring AI runs against its own stores. A store passes all of them.
 - **Integration tests:** run against the real store with Testcontainers, as Spring AI does for JDBC.
-- **Spring Boot:** an auto-configuration and a starter come later, as their own modules.
+- **Spring Boot:** an auto-configuration in `auto-configurations/models/session/spring-ai-autoconfigure-model-session-<store>` and a starter in `starters/spring-ai-starter-model-session-<store>`, named like Spring AI's JDBC ones.
+  The auto-configuration runs before Spring AI's `SessionServiceAutoConfiguration`, so the `SessionService` is built on the store, and backs off when the application defines a `SessionRepository` of its own.
