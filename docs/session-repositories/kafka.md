@@ -6,7 +6,7 @@ It lets a team that already runs Kafka keep agent memory there, with no extra da
 
 !!! note
     Experimental, tested on an embedded single broker.
-    Production hardening, the Boot starter and multi-broker testing are still to come.
+    Production hardening and multi-broker testing are still to come.
     The store and wire formats are not versioned yet, so data written by one 0.x release may not be readable by the next.
 
 ## How it works
@@ -94,6 +94,58 @@ SessionService sessions = DefaultSessionService.builder()
 `isHealthy()` turns false when this instance's Streams engine has stopped after a failure.
 Calls keep working, because its partitions move to the other instances, but the instance should be restarted.
 
+## Spring Boot
+
+In a Spring Boot application, add the starter instead of the module:
+
+```xml
+<dependency>
+    <groupId>org.springaicommunity</groupId>
+    <artifactId>spring-ai-starter-model-session-kafka</artifactId>
+</dependency>
+```
+
+The starter creates a `KafkaSessionRepository` bean, and Spring AI's session auto-configuration builds the `SessionService` on it.
+The application starts the store when it starts and stops it on shutdown: before the web server and the Kafka listener containers start, and after they stop, so the requests and records they take in find the store running.
+A `SessionRepository` bean of the application's own, of any type, replaces it.
+
+The store connects the way the application's other Kafka clients do.
+It takes the common `spring.kafka` settings (`bootstrap-servers`, `client-id`, `ssl`, `security` and `properties`) and a service connection when there is one, from Testcontainers for example.
+Boot's `producer`, `consumer`, `admin` and `streams` sections are left out, because they configure the application's own clients: a transaction id prefix or a consumer group id has no place in the store.
+
+```yaml
+spring:
+  kafka:
+    bootstrap-servers: broker-1:9092,broker-2:9092,broker-3:9092
+  ai:
+    session:
+      repository:
+        kafka:
+          topic-prefix: my-app.ai-session
+```
+
+The store's own settings are under `spring.ai.session.repository.kafka`, with the builder's defaults:
+
+| Property | Builder option |
+|---|---|
+| `topic-prefix` | `topicPrefix` |
+| `partitions` | `partitions` |
+| `replication-factor` | `replicationFactor` |
+| `standby-replicas` | `standbyReplicas` |
+| `state-directory` | `stateDirectory` |
+| `operation-timeout` | `operationTimeout` |
+| `content-retention` | `contentRetention` |
+| `max-message-bytes` | `maxMessageBytes` |
+| `properties.*` | `kafkaProperties`, applied over the `spring.kafka` settings |
+
+On a single local broker, set `replication-factor` to 1 and `standby-replicas` to 0.
+
+With Boot's health support, which the actuator brings, a `kafkaSession` health indicator reports on the instance.
+It is down when the store is not running, or when the instance's Streams engine has stopped after a failure and the instance should be restarted.
+`management.health.kafka-session.enabled=false` turns it off.
+
+As with Spring AI's JDBC starter, nothing calls `deleteExpiredSessions` on a schedule; the application decides when to sweep.
+
 ## Guarantees
 
 - **Atomic state and reply.** A caller never sees an answer whose store changes were rolled back.
@@ -158,4 +210,4 @@ Rules the code keeps:
 - A native `searchEvents`, filtered by the partition owner instead of the caller.
 - A versioning policy and compatibility fixtures for the store and wire formats.
 - Standby takeover, scale-out under load, and a multi-broker Testcontainers run.
-- Taking the application's Kafka factories, and a Boot starter with a health indicator on `isHealthy()`.
+- Taking the application's Kafka factories, instead of building the store's own clients.

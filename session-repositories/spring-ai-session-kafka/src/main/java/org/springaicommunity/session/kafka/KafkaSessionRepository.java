@@ -104,6 +104,37 @@ import org.springframework.util.Assert;
  */
 public final class KafkaSessionRepository implements SessionRepository, SmartLifecycle, AutoCloseable {
 
+	/** The default topic prefix, which is also the Streams application id. */
+	public static final String DEFAULT_TOPIC_PREFIX = "spring-ai-session";
+
+	/** The default partition count of the topics. */
+	public static final int DEFAULT_PARTITIONS = 12;
+
+	/** The default replication factor of the topics and the changelogs. */
+	public static final short DEFAULT_REPLICATION_FACTOR = 3;
+
+	/** The default number of standby replicas of each store. */
+	public static final int DEFAULT_STANDBY_REPLICAS = 1;
+
+	/** How long a call waits for its answer by default. */
+	public static final Duration DEFAULT_OPERATION_TIMEOUT = Duration.ofSeconds(30);
+
+	/** How long conversation content stays in Kafka by default. */
+	public static final Duration DEFAULT_CONTENT_RETENTION = Duration.ofDays(1);
+
+	/** The default size limit of a request, a reply or a changelog record, in bytes. */
+	public static final int DEFAULT_MAX_MESSAGE_BYTES = 8 * 1024 * 1024;
+
+	/**
+	 * The lifecycle phase of the repository in an application context. A context starts
+	 * the lower phases first and stops them last, and a call fails until the store has
+	 * started. So the store starts before the components that take work in, which could
+	 * call it: Spring Boot's web server ({@code Integer.MAX_VALUE - 2048}) and Spring for
+	 * Apache Kafka's listener containers ({@code Integer.MAX_VALUE - 100}). On shutdown
+	 * it stops after them, once their last requests are done.
+	 */
+	public static final int PHASE = Integer.MAX_VALUE - 4096;
+
 	private static final Logger logger = LoggerFactory.getLogger(KafkaSessionRepository.class);
 
 	/** Room for the names and the correlation id of the headers a request carries. */
@@ -377,6 +408,15 @@ public final class KafkaSessionRepository implements SessionRepository, SmartLif
 	}
 
 	/**
+	 * Returns {@link #PHASE}, so that in an application context the store is up before
+	 * anything that calls it and goes down after it.
+	 */
+	@Override
+	public int getPhase() {
+		return PHASE;
+	}
+
+	/**
 	 * Whether this instance is started and its Streams engine is processing its share of
 	 * the partitions. After a processing failure the engine stops for good: calls from
 	 * this instance keep working, because the partitions move to the other instances, but
@@ -578,21 +618,21 @@ public final class KafkaSessionRepository implements SessionRepository, SmartLif
 
 		private String bootstrapServers = "localhost:9092";
 
-		private String topicPrefix = "spring-ai-session";
+		private String topicPrefix = DEFAULT_TOPIC_PREFIX;
 
-		private int partitions = 12;
+		private int partitions = DEFAULT_PARTITIONS;
 
-		private short replicationFactor = 3;
+		private short replicationFactor = DEFAULT_REPLICATION_FACTOR;
 
-		private int standbyReplicas = 1;
+		private int standbyReplicas = DEFAULT_STANDBY_REPLICAS;
 
 		private @Nullable Path stateDirectory;
 
-		private Duration operationTimeout = Duration.ofSeconds(30);
+		private Duration operationTimeout = DEFAULT_OPERATION_TIMEOUT;
 
-		private Duration contentRetention = Duration.ofDays(1);
+		private Duration contentRetention = DEFAULT_CONTENT_RETENTION;
 
-		private int maxMessageBytes = 8 * 1024 * 1024;
+		private int maxMessageBytes = DEFAULT_MAX_MESSAGE_BYTES;
 
 		private Map<String, Object> kafkaProperties = Map.of();
 

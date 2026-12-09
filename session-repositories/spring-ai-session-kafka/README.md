@@ -6,6 +6,8 @@ It works with `DefaultSessionService` and the session advisors unchanged, and pa
 
 Experimental: tested on an embedded single broker, and the store format is not versioned yet.
 
+In a Spring Boot application, add `spring-ai-starter-model-session-kafka` instead: it creates and starts the repository from the `spring.kafka` settings.
+
 [Kafka Session Repository](../../docs/session-repositories/kafka.md) explains how it works, how to use it, and its guarantees and limits.
 
 ```shell

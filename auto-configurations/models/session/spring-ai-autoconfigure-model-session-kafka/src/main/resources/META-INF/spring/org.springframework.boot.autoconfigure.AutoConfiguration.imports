@@ -1,0 +1,2 @@
+org.springaicommunity.session.kafka.autoconfigure.KafkaSessionRepositoryAutoConfiguration
+org.springaicommunity.session.kafka.autoconfigure.KafkaSessionRepositoryHealthContributorAutoConfiguration
