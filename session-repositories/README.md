@@ -10,6 +10,7 @@ The layout follows Spring AI, which keeps its JDBC store in `session-repositorie
 | Store | Module | Docs |
 |---|---|---|
 | Kafka | [`spring-ai-session-kafka`](spring-ai-session-kafka) | [Kafka Session Repository](../docs/session-repositories/kafka.md) |
+| DynamoDB | [`spring-ai-session-dynamodb`](spring-ai-session-dynamodb) | [DynamoDB Session Repository](../docs/session-repositories/dynamodb.md) |
 
 ## Path to Spring AI
 
