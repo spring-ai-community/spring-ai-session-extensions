@@ -6,7 +6,7 @@ It lets a team that runs on AWS keep agent memory in a serverless store, with no
 
 !!! note
     Experimental, tested on DynamoDB Local.
-    The Boot starter and a run against DynamoDB in AWS are still to come.
+    A run against DynamoDB in AWS is still to come.
     The item format is not versioned yet, so data written by one 0.x release may not be readable by the next.
 
 ## How it works
@@ -83,6 +83,50 @@ To create the table yourself, give it these keys and indexes:
 | Local secondary index `event_order` (projection all) | `session_id`, `seq` | String, Number |
 | Global secondary index `metadata_index` (keys only) | `index_key` | String |
 
+## Spring Boot
+
+In a Spring Boot application, add the starter instead of the module:
+
+```xml
+<dependency>
+    <groupId>org.springaicommunity</groupId>
+    <artifactId>spring-ai-starter-model-session-dynamodb</artifactId>
+</dependency>
+```
+
+The starter creates a `DynamoDbSessionRepository` bean, and Spring AI's session auto-configuration builds the `SessionService` on it.
+A `SessionRepository` bean of the application's own, of any type, replaces it.
+
+The store uses the application's `DynamoDbClient` bean when there is one, such as the client Spring Cloud AWS defines, so it connects with the same region, credentials and endpoint as the application's other DynamoDB calls.
+Without one, the starter creates a client from `region` and `endpoint`, with the application's `AwsCredentialsProvider` bean if it has one and the SDK's default credential chain otherwise.
+That client is a bean too, closed on shutdown.
+
+```yaml
+spring:
+  ai:
+    session:
+      repository:
+        dynamodb:
+          table-name: my-app-sessions
+          region: eu-west-1
+```
+
+The store's settings are under `spring.ai.session.repository.dynamodb`, with the builder's defaults:
+
+| Property | Builder option |
+|---|---|
+| `table-name` | `tableName` |
+| `create-table` | `createTable` |
+| `indexed-attributes` | `indexedAttributes`; the principal is always indexed |
+| `region` | the region of the client the starter creates; without it, the SDK's default region lookup |
+| `endpoint` | the endpoint of the client the starter creates, such as DynamoDB Local |
+
+`region` and `endpoint` are ignored when the application defines its own `DynamoDbClient`.
+Against DynamoDB Local, set `endpoint`, a `region`, and `create-table: true`.
+
+The store keeps no connection or background work of its own, so the starter adds no health indicator.
+As with Spring AI's JDBC starter, nothing calls `deleteExpiredSessions` on a schedule; the application decides when to sweep.
+
 ## Guarantees
 
 - **Atomic appends.** A batch is written whole or not at all, and the version moves once per batch.
@@ -107,15 +151,17 @@ To create the table yourself, give it these keys and indexes:
 | `DynamoDbSessionRepositoryTests` | The shared contract suite |
 | `DynamoDbSessionRepositoryStoreTests` | Table creation, index entries, deletes, the batch limit, concurrent appends and replays, nanosecond precision, the builder |
 
-Both run on DynamoDB Local in a Testcontainers container and are skipped without Docker.
+| `DynamoDbSessionRepositoryAutoConfigurationTests` | The auto-configuration: back-off, the application's client or one from the properties, the properties |
+| `DynamoDbSessionRepositoryAutoConfigurationContainerTests` | The auto-configured repository creating its table and storing a session |
+
+The store suites and the container test run on DynamoDB Local in a Testcontainers container and are skipped without Docker.
 
 ```shell
-./mvnw verify -pl session-repositories/spring-ai-session-dynamodb -am
+./mvnw verify -pl starters/spring-ai-starter-model-session-dynamodb -am
 ```
 
 ## Still open
 
-- A Spring Boot auto-configuration and starter.
 - DynamoDB's TTL as the expiry sweep, and a sparse index for it.
 - Bounded reads: a `lastN` window read from the end of the log.
 - A run against DynamoDB in AWS.
